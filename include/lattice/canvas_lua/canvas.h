@@ -1,0 +1,128 @@
+#ifndef LATTICE_CANVAS_LUA_CANVAS_H
+#define LATTICE_CANVAS_LUA_CANVAS_H
+
+#include <lattice/render/render.h>
+
+#include <stddef.h>
+#include <stdint.h>
+
+#if defined _WIN32 || defined __CYGWIN__
+#  ifdef LATTICE_CANVAS_LUA_BUILD
+#    define LATTICE_CANVAS_LUA_API __declspec(dllexport)
+#  else
+#    define LATTICE_CANVAS_LUA_API __declspec(dllimport)
+#  endif
+#elif defined __GNUC__
+#  define LATTICE_CANVAS_LUA_API __attribute__((visibility("default")))
+#else
+#  define LATTICE_CANVAS_LUA_API
+#endif
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define LATTICE_CANVAS_LUA_ABI_VERSION 1u
+#define LATTICE_CANVAS_LUA_THEME_COLOR_COUNT 9u
+
+typedef struct lattice_canvas_lua_view lattice_canvas_lua_view;
+
+typedef enum lattice_canvas_lua_result_v1 {
+  LATTICE_CANVAS_LUA_RESULT_OK = 0,
+  LATTICE_CANVAS_LUA_RESULT_INVALID_ARGUMENT = 1,
+  LATTICE_CANVAS_LUA_RESULT_LIMIT_EXCEEDED = 2,
+  LATTICE_CANVAS_LUA_RESULT_SCRIPT_ERROR = 3,
+  LATTICE_CANVAS_LUA_RESULT_RENDER_ERROR = 4,
+  LATTICE_CANVAS_LUA_RESULT_OUT_OF_MEMORY = 5,
+} lattice_canvas_lua_result_v1;
+
+typedef enum lattice_canvas_lua_value_type_v1 {
+  LATTICE_CANVAS_LUA_VALUE_BOOLEAN = 1,
+  LATTICE_CANVAS_LUA_VALUE_NUMBER = 2,
+  LATTICE_CANVAS_LUA_VALUE_STRING = 3,
+  LATTICE_CANVAS_LUA_VALUE_ARRAY = 4,
+  LATTICE_CANVAS_LUA_VALUE_OBJECT = 5,
+} lattice_canvas_lua_value_type_v1;
+
+/* A borrowed, recursively nested value tree copied into Lua tables for one
+ * render call. OBJECT children require names; ARRAY children ignore names. */
+typedef struct lattice_canvas_lua_value_v1 {
+  uint32_t struct_size;
+  uint32_t type;
+  const char *name;
+  uint32_t name_length;
+  uint8_t boolean_value;
+  double number_value;
+  const char *string_value;
+  uint32_t string_length;
+  const struct lattice_canvas_lua_value_v1 *children;
+  uint32_t child_count;
+} lattice_canvas_lua_value_v1;
+
+typedef struct lattice_canvas_lua_options_v1 {
+  uint32_t struct_size;
+  size_t max_memory_bytes;
+  uint64_t max_instructions_per_call;
+  uint32_t max_commands_per_call;
+} lattice_canvas_lua_options_v1;
+
+typedef struct lattice_canvas_lua_area_v1 {
+  uint32_t struct_size;
+  float x;
+  float y;
+  float width;
+  float height;
+  float scale;
+} lattice_canvas_lua_area_v1;
+
+typedef struct lattice_canvas_lua_theme_v1 {
+  uint32_t struct_size;
+  uint32_t flags;
+  float colors[LATTICE_CANVAS_LUA_THEME_COLOR_COUNT][4];
+} lattice_canvas_lua_theme_v1;
+
+enum lattice_canvas_lua_theme_flags_v1 {
+  LATTICE_CANVAS_LUA_THEME_DARK = 1u << 0,
+  LATTICE_CANVAS_LUA_THEME_HIGH_CONTRAST = 1u << 1,
+};
+
+typedef struct lattice_canvas_lua_context_v1 {
+  uint32_t struct_size;
+  lattice_canvas_lua_area_v1 area;
+  lattice_canvas_lua_theme_v1 theme;
+  double time_seconds;
+  double delta_seconds;
+  uint64_t frame_index;
+  const lattice_canvas_lua_value_v1 *data;
+  uint32_t data_count;
+} lattice_canvas_lua_context_v1;
+
+LATTICE_CANVAS_LUA_API uint32_t lattice_canvas_lua_abi_version(void);
+LATTICE_CANVAS_LUA_API lattice_canvas_lua_result_v1
+lattice_canvas_lua_options_default_v1(lattice_canvas_lua_options_v1 *options);
+LATTICE_CANVAS_LUA_API lattice_canvas_lua_view *
+lattice_canvas_lua_view_create_v1(
+    const lattice_canvas_lua_options_v1 *options);
+LATTICE_CANVAS_LUA_API void lattice_canvas_lua_view_destroy(
+    lattice_canvas_lua_view *view);
+/* Loads into a candidate Lua state and replaces the active script only after
+ * parsing, initialization, and API validation succeed. */
+LATTICE_CANVAS_LUA_API lattice_canvas_lua_result_v1
+lattice_canvas_lua_view_load_v1(lattice_canvas_lua_view *view,
+                                const char *script_path,
+                                char *error_buffer, size_t error_buffer_size);
+/* The script returns { api_version = 1, render = function(ctx, canvas) ... }.
+ * Script commands are staged and appended after script success. If the
+ * destination list rejects an append, earlier appends may remain. */
+LATTICE_CANVAS_LUA_API lattice_canvas_lua_result_v1
+lattice_canvas_lua_view_render_v1(
+    lattice_canvas_lua_view *view,
+    const lattice_canvas_lua_context_v1 *context,
+    lattice_render_command_list_v2 *commands, char *error_buffer,
+    size_t error_buffer_size);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif
