@@ -44,3 +44,7 @@ meson install -C builddir
 
 Consumers use the installed `lattice-canvas-lua` pkg-config module and
 `<lattice/canvas_lua/canvas.h>` C API.
+
+## License
+
+Copyright © 2026 Alexei Nasra. This project is licensed under the GNU Lesser General Public License, version 3 or any later version. See [LICENSE](LICENSE) and [COPYING](COPYING).
