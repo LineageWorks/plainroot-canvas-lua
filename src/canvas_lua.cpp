@@ -227,16 +227,51 @@ int canvas_ellipse(lua_State* lua) {
 
 bool draw_line(Runtime* runtime, float x1, float y1, float x2, float y2,
                float thickness, const float color[4]) {
+  const auto* context = runtime->context;
   const double dx = static_cast<double>(x2) - x1;
   const double dy = static_cast<double>(y2) - y1;
-  const double distance = std::hypot(dx, dy);
+
+  // Clip the centerline before tessellating it into rounded rectangle stamps.
+  // The emitted stamps already carry the render-area clip, so keeping their
+  // centers inside the area preserves edge coverage and avoids work far
+  // outside the widget bounds.
+  const double left = 0.0;
+  const double top = 0.0;
+  const double right = context->area.width;
+  const double bottom = context->area.height;
+  double t_min = 0.0;
+  double t_max = 1.0;
+  const auto clip = [&t_min, &t_max](double p, double q) {
+    if (std::abs(p) < 1e-12) return q >= 0.0;
+    const double ratio = q / p;
+    if (p < 0.0) {
+      if (ratio > t_max) return false;
+      t_min = std::max(t_min, ratio);
+    } else {
+      if (ratio < t_min) return false;
+      t_max = std::min(t_max, ratio);
+    }
+    return true;
+  };
+  if (!clip(-dx, static_cast<double>(x1) - left) ||
+      !clip(dx, right - static_cast<double>(x1)) ||
+      !clip(-dy, static_cast<double>(y1) - top) ||
+      !clip(dy, bottom - static_cast<double>(y1)) || t_min > t_max)
+    return true;
+  const float clipped_x1 = static_cast<float>(x1 + dx * t_min);
+  const float clipped_y1 = static_cast<float>(y1 + dy * t_min);
+  const float clipped_x2 = static_cast<float>(x1 + dx * t_max);
+  const float clipped_y2 = static_cast<float>(y1 + dy * t_max);
+  const double distance = std::hypot(
+      static_cast<double>(clipped_x2) - clipped_x1,
+      static_cast<double>(clipped_y2) - clipped_y1);
   const auto steps = static_cast<uint32_t>(std::clamp(
       std::ceil(distance / std::max(0.5, static_cast<double>(thickness) * 0.45)),
       1.0, 2048.0));
   for (uint32_t step = 0; step <= steps; ++step) {
     const float t = static_cast<float>(step) / steps;
-    const float x = x1 + (x2 - x1) * t;
-    const float y = y1 + (y2 - y1) * t;
+    const float x = clipped_x1 + (clipped_x2 - clipped_x1) * t;
+    const float y = clipped_y1 + (clipped_y2 - clipped_y1) * t;
     if (!emit_rectangle(runtime, x - thickness * 0.5F,
                         y - thickness * 0.5F, thickness, thickness, color,
                         thickness * 0.5F))
