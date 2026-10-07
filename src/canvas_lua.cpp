@@ -542,6 +542,7 @@ bool initialize_runtime(OwnedRuntime* owned,
       *error = "Lua canvas view must define api_version 1 and render(ctx, canvas)";
     return false;
   }
+  lua_getfield(runtime.lua, -1, "render");
   runtime.render_ref = luaL_ref(runtime.lua, LUA_REGISTRYINDEX);
   lua_pop(runtime.lua, 1);
   return true;
