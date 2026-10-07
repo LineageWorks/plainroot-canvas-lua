@@ -174,7 +174,8 @@ int canvas_circle(lua_State* lua) {
   if (runtime->context == nullptr || runtime->staging == nullptr)
     return luaL_error(lua, "canvas used outside a render call");
   const int count = lua_gettop(lua);
-  if (count != 4) return luaL_error(lua, "canvas.circle expects x, y, radius, and color");
+  if (count != 4 && count != 6)
+    return luaL_error(lua, "canvas.circle expects x, y, radius, fill color, and optional stroke color and width");
   float values[3]{};
   for (int i = 0; i < 3; ++i) {
     if (!lua_isnumber(lua, i + 1))
@@ -188,8 +189,25 @@ int canvas_circle(lua_State* lua) {
   float color[4]{};
   if (!read_color(lua, 4, color))
     return luaL_error(lua, "canvas.circle color must be an RGBA array in [0, 1]");
-  if (!emit_rectangle(runtime, values[0] - values[2], values[1] - values[2],
-                      values[2] * 2.0F, values[2] * 2.0F, color, values[2]))
+  float stroke_color[4]{};
+  float stroke_width = 0.0F;
+  if (count == 6) {
+    if (!read_color(lua, 5, stroke_color))
+      return luaL_error(lua, "canvas.circle stroke color must be an RGBA array in [0, 1]");
+    if (!lua_isnumber(lua, 6))
+      return luaL_error(lua, "canvas.circle stroke width must be numeric");
+    stroke_width = static_cast<float>(lua_tonumber(lua, 6));
+    if (!finite(stroke_width) || stroke_width < 0.0F)
+      return luaL_error(lua, "canvas.circle stroke width must be nonnegative and finite");
+  }
+  if (stroke_width > 0.0F &&
+      !emit_rectangle(runtime, values[0] - values[2], values[1] - values[2],
+                      values[2] * 2.0F, values[2] * 2.0F, stroke_color, values[2]))
+    return luaL_error(lua, "unable to record Lua canvas circle stroke");
+  const float fill_radius = std::max(0.0F, values[2] - stroke_width);
+  if (fill_radius == 0.0F) return 0;
+  if (!emit_rectangle(runtime, values[0] - fill_radius, values[1] - fill_radius,
+                      fill_radius * 2.0F, fill_radius * 2.0F, color, fill_radius))
     return luaL_error(lua, "unable to record Lua canvas circle");
   return 0;
 }
@@ -198,8 +216,9 @@ int canvas_ellipse(lua_State* lua) {
   auto* runtime = *static_cast<Runtime**>(lua_getextraspace(lua));
   if (runtime->context == nullptr || runtime->staging == nullptr)
     return luaL_error(lua, "canvas used outside a render call");
-  if (lua_gettop(lua) != 5)
-    return luaL_error(lua, "canvas.ellipse expects x, y, radius_x, radius_y, and color");
+  const int count = lua_gettop(lua);
+  if (count != 5 && count != 7)
+    return luaL_error(lua, "canvas.ellipse expects x, y, radius_x, radius_y, fill color, and optional stroke color and width");
   float values[4]{};
   for (int i = 0; i < 4; ++i) {
     if (!lua_isnumber(lua, i + 1))
@@ -213,16 +232,41 @@ int canvas_ellipse(lua_State* lua) {
   float color[4]{};
   if (!read_color(lua, 5, color))
     return luaL_error(lua, "canvas.ellipse color must be an RGBA array in [0, 1]");
-  constexpr uint32_t strips = 96;
-  const float strip_height = values[3] * 2.0F / strips;
-  for (uint32_t i = 0; i < strips; ++i) {
-    const float y = -values[3] + (static_cast<float>(i) + 0.5F) * strip_height;
-    const float ratio = y / values[3];
-    const float half_width = values[2] * std::sqrt(std::max(0.0F, 1.0F - ratio * ratio));
-    if (!emit_rectangle(runtime, values[0] - half_width, values[1] + y - strip_height * 0.5F,
-                        half_width * 2.0F, strip_height + 0.05F, color, 0.0F))
-      return luaL_error(lua, "unable to record Lua canvas ellipse");
+  float stroke_color[4]{};
+  float stroke_width = 0.0F;
+  if (count == 7) {
+    if (!read_color(lua, 6, stroke_color))
+      return luaL_error(lua, "canvas.ellipse stroke color must be an RGBA array in [0, 1]");
+    if (!lua_isnumber(lua, 7))
+      return luaL_error(lua, "canvas.ellipse stroke width must be numeric");
+    stroke_width = static_cast<float>(lua_tonumber(lua, 7));
+    if (!finite(stroke_width) || stroke_width < 0.0F)
+      return luaL_error(lua, "canvas.ellipse stroke width must be nonnegative and finite");
   }
+  const auto draw_ellipse = [&](float radius_x, float radius_y,
+                                const float draw_color[4]) {
+    constexpr uint32_t strips = 96;
+    const float strip_height = radius_y * 2.0F / strips;
+    for (uint32_t i = 0; i < strips; ++i) {
+      const float y = -radius_y + (static_cast<float>(i) + 0.5F) * strip_height;
+      const float ratio = y / radius_y;
+      const float half_width = radius_x * std::sqrt(std::max(0.0F, 1.0F - ratio * ratio));
+      if (!emit_rectangle(runtime, values[0] - half_width,
+                          values[1] + y - strip_height * 0.5F,
+                          half_width * 2.0F, strip_height + 0.05F,
+                          draw_color, 0.0F))
+        return false;
+    }
+    return true;
+  };
+  if (stroke_width > 0.0F &&
+      !draw_ellipse(values[2], values[3], stroke_color))
+    return luaL_error(lua, "unable to record Lua canvas ellipse stroke");
+  const float fill_radius_x = values[2] - stroke_width;
+  const float fill_radius_y = values[3] - stroke_width;
+  if (fill_radius_x > 0.0F && fill_radius_y > 0.0F &&
+      !draw_ellipse(fill_radius_x, fill_radius_y, color))
+    return luaL_error(lua, "unable to record Lua canvas ellipse");
   return 0;
 }
 
@@ -375,8 +419,8 @@ int canvas_rect(lua_State* lua) {
   if (context == nullptr || runtime->staging == nullptr)
     return luaL_error(lua, "canvas used outside a render call");
   const int count = lua_gettop(lua);
-  if (count != 5 && count != 6)
-    return luaL_error(lua, "canvas.rect expects x, y, width, height, color, and optional radius");
+  if (count != 5 && count != 6 && count != 7 && count != 8)
+    return luaL_error(lua, "canvas.rect expects x, y, width, height, fill color, and optional radius, stroke color, and stroke width");
   float values[4]{};
   for (int index = 0; index < 4; ++index) {
     if (!lua_isnumber(lua, index + 1))
@@ -402,36 +446,42 @@ int canvas_rect(lua_State* lua) {
       return luaL_error(lua, "canvas.rect color components must be in [0, 1]");
   }
   float radius = 0.0F;
-  if (count == 6) {
+  int stroke_color_index = 0;
+  int stroke_width_index = 0;
+  if (count == 6 || count == 8) {
     if (!lua_isnumber(lua, 6))
       return luaL_error(lua, "canvas.rect radius must be numeric");
     radius = static_cast<float>(lua_tonumber(lua, 6));
     if (!finite(radius) || radius < 0.0F)
       return luaL_error(lua, "canvas.rect radius must be finite and nonnegative");
+    if (count == 8) {
+      stroke_color_index = 7;
+      stroke_width_index = 8;
+    }
+  } else if (count == 7) {
+    stroke_color_index = 6;
+    stroke_width_index = 7;
   }
-  if (++runtime->command_count > runtime->command_limit)
-    return luaL_error(lua, "Lua canvas draw-command limit exceeded");
-
-  lattice_render_command_v2 command{};
-  command.struct_size = sizeof(command);
-  command.base.struct_size = sizeof(command.base);
-  command.base.type = LATTICE_RENDER_COMMAND_RECTANGLE;
-  std::copy(color, color + 4, command.base.color);
-  command.base.x = context->area.x + values[0];
-  command.base.y = context->area.y + values[1];
-  if (!finite(command.base.x) || !finite(command.base.y) ||
-      !finite(command.base.x + values[2]) ||
-      !finite(command.base.y + values[3]))
-    return luaL_error(lua, "canvas.rect coordinates exceed the supported range");
-  command.base.width = values[2];
-  command.base.height = values[3];
-  command.base.corner_radius = radius;
-  command.base.has_clip = 1;
-  command.base.clip_x = context->area.x;
-  command.base.clip_y = context->area.y;
-  command.base.clip_width = context->area.width;
-  command.base.clip_height = context->area.height;
-  if (!lattice_render_command_list_v2_emit(runtime->staging, &command))
+  float stroke_color[4]{};
+  float stroke_width = 0.0F;
+  if (stroke_color_index != 0) {
+    if (!read_color(lua, stroke_color_index, stroke_color))
+      return luaL_error(lua, "canvas.rect stroke color must be an RGBA array in [0, 1]");
+    if (!lua_isnumber(lua, stroke_width_index))
+      return luaL_error(lua, "canvas.rect stroke width must be numeric");
+    stroke_width = static_cast<float>(lua_tonumber(lua, stroke_width_index));
+    if (!finite(stroke_width) || stroke_width < 0.0F)
+      return luaL_error(lua, "canvas.rect stroke width must be nonnegative and finite");
+  }
+  if (stroke_width > 0.0F &&
+      !emit_rectangle(runtime, values[0], values[1], values[2], values[3],
+                      stroke_color, radius))
+    return luaL_error(lua, "unable to record Lua canvas rectangle stroke");
+  const float inset = std::min(stroke_width, 0.5F * std::min(values[2], values[3]));
+  if (values[2] > inset * 2.0F && values[3] > inset * 2.0F &&
+      !emit_rectangle(runtime, values[0] + inset, values[1] + inset,
+                      values[2] - inset * 2.0F, values[3] - inset * 2.0F,
+                      color, std::max(0.0F, radius - inset)))
     return luaL_error(lua, "unable to record Lua canvas rectangle");
   return 0;
 }

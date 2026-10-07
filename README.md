@@ -6,17 +6,28 @@ scale, semantic theme colors, time, and an arbitrary read-only data tree. The
 library does not access audio, UI, Wayland, or Vulkan APIs directly.
 
 Scripts return a table with `api_version = 1` and a `render(ctx, canvas)`
-function. The first canvas API includes filled and rounded rectangles:
+function. The canvas API includes filled rectangles, circles, and ellipses with
+optional strokes. A stroke is drawn in the supplied color inside the shape's
+bounds. Set the stroke width to `0` to disable it. Rectangles keep their
+optional corner radius before the stroke arguments:
 
 ```lua
 return {
   api_version = 1,
   render = function(ctx, canvas)
     local accent = ctx.theme.colors.accent
-    canvas.rect(8, 8, ctx.area.width - 16, 24, accent, 6)
+    local surface = ctx.theme.colors.surface
+    canvas.rect(8, 8, ctx.area.width - 16, 24, accent, 6, surface, 2)
+    canvas.circle(32, 64, 18, accent, surface, 2)
+    canvas.ellipse(96, 64, 30, 18, accent, surface, 2)
   end,
 }
 ```
+
+`rect` accepts `x, y, width, height, fill, [radius], [stroke_color, stroke_width]`.
+When omitting the radius, pass the stroke pair directly after the fill. `circle`
+and `ellipse` accept stroke color and width after their fill color. Line and
+curve calls already accept a color and optional thickness.
 
 Lua states have configurable memory, instruction, and emitted-command limits,
 with hard library ceilings of 64 MiB, 10 million instructions per call, and
