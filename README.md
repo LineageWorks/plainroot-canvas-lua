@@ -7,27 +7,46 @@ library does not access audio, UI, Wayland, or Vulkan APIs directly.
 
 Scripts return a table with `api_version = 1` and a `render(ctx, canvas)`
 function. The canvas API includes filled rectangles, circles, and ellipses with
-optional strokes. A stroke is drawn in the supplied color inside the shape's
-bounds. Set the stroke width to `0` to disable it. Rectangles keep their
-optional corner radius before the stroke arguments:
+independent fill and stroke paints. A paint can be a solid RGBA array, a linear
+gradient, or a radial gradient. Gradients support two to four color stops.
+Their points use normalized shape coordinates: `(0, 0)` is the top-left and
+`(1, 1)` is the bottom-right. Linear gradients use start and end points; radial
+gradients use center and radius points. Set stroke width to `0` to disable the
+stroke. Rectangles keep their optional corner radius before stroke arguments:
 
 ```lua
 return {
   api_version = 1,
   render = function(ctx, canvas)
     local accent = ctx.theme.colors.accent
-    local surface = ctx.theme.colors.surface
-    canvas.rect(8, 8, ctx.area.width - 16, 24, accent, 6, surface, 2)
-    canvas.circle(32, 64, 18, accent, surface, 2)
-    canvas.ellipse(96, 64, 30, 18, accent, surface, 2)
+    local outline = ctx.theme.colors.surface
+    local fill = {
+      type = "linear",
+      points = {{0, 0}, {1, 1}},
+      stops = {
+        {0, {0.1, 0.4, 0.9, 1}},
+        {0.5, accent},
+        {1, {0.9, 0.2, 0.5, 1}},
+      },
+    }
+    local stroke = {
+      type = "radial",
+      points = {{0.5, 0.5}, {1, 0.5}},
+      stops = {{0, outline}, {1, accent}},
+    }
+    canvas.rect(8, 8, ctx.area.width - 16, 40, fill, 6, stroke, 2)
+    canvas.circle(32, 80, 18, fill, stroke, 2)
+    canvas.ellipse(96, 80, 30, 18, accent, stroke, 2)
   end,
 }
 ```
 
-`rect` accepts `x, y, width, height, fill, [radius], [stroke_color, stroke_width]`.
+`rect` accepts `x, y, width, height, fill, [radius], [stroke, stroke_width]`.
 When omitting the radius, pass the stroke pair directly after the fill. `circle`
-and `ellipse` accept stroke color and width after their fill color. Line and
-curve calls already accept a color and optional thickness.
+and `ellipse` accept stroke paint and width after their fill paint. Gradient
+stops are `{position, color}` pairs, with positions from `0` to `1` in
+nondecreasing order. Line and curve calls take a solid color and optional
+thickness.
 
 Lua states have configurable memory, instruction, and emitted-command limits,
 with hard library ceilings of 64 MiB, 10 million instructions per call, and
