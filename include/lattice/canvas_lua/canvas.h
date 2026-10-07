@@ -112,6 +112,8 @@ lattice_canvas_lua_view_load_v1(lattice_canvas_lua_view *view,
                                 const char *script_path,
                                 char *error_buffer, size_t error_buffer_size);
 /* The script returns { api_version = 1, render = function(ctx, canvas) ... }.
+ * The canvas table provides rect, filled circle and ellipse, line, and cubic
+ * Bezier curve primitives. Line and curve thickness is optional.
  * Script commands are staged and appended after script success. If the
  * destination list rejects an append, earlier appends may remain. */
 LATTICE_CANVAS_LUA_API lattice_canvas_lua_result_v1

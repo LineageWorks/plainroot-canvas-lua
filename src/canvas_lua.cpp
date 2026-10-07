@@ -126,6 +126,203 @@ void open_safe_environment(lua_State* lua) {
 
 bool finite(float value) { return std::isfinite(value); }
 
+bool read_color(lua_State* lua, int index, float color[4]) {
+  if (!lua_istable(lua, index)) return false;
+  for (int component = 0; component < 4; ++component) {
+    lua_rawgeti(lua, index, component + 1);
+    if (!lua_isnumber(lua, -1)) {
+      lua_pop(lua, 1);
+      return false;
+    }
+    color[component] = static_cast<float>(lua_tonumber(lua, -1));
+    lua_pop(lua, 1);
+    if (!finite(color[component]) || color[component] < 0.0F ||
+        color[component] > 1.0F)
+      return false;
+  }
+  return true;
+}
+
+bool emit_rectangle(Runtime* runtime, float x, float y, float width,
+                    float height, const float color[4], float radius) {
+  const auto* context = runtime->context;
+  if (++runtime->command_count > runtime->command_limit) return false;
+  lattice_render_command_v2 command{};
+  command.struct_size = sizeof(command);
+  command.base.struct_size = sizeof(command.base);
+  command.base.type = LATTICE_RENDER_COMMAND_RECTANGLE;
+  std::copy(color, color + 4, command.base.color);
+  command.base.x = context->area.x + x;
+  command.base.y = context->area.y + y;
+  if (!finite(command.base.x) || !finite(command.base.y) ||
+      !finite(command.base.x + width) || !finite(command.base.y + height))
+    return false;
+  command.base.width = width;
+  command.base.height = height;
+  command.base.corner_radius = radius;
+  command.base.has_clip = 1;
+  command.base.clip_x = context->area.x;
+  command.base.clip_y = context->area.y;
+  command.base.clip_width = context->area.width;
+  command.base.clip_height = context->area.height;
+  return lattice_render_command_list_v2_emit(runtime->staging, &command) != 0;
+}
+
+int canvas_circle(lua_State* lua) {
+  auto* runtime = *static_cast<Runtime**>(lua_getextraspace(lua));
+  if (runtime->context == nullptr || runtime->staging == nullptr)
+    return luaL_error(lua, "canvas used outside a render call");
+  const int count = lua_gettop(lua);
+  if (count != 4) return luaL_error(lua, "canvas.circle expects x, y, radius, and color");
+  float values[3]{};
+  for (int i = 0; i < 3; ++i) {
+    if (!lua_isnumber(lua, i + 1))
+      return luaL_error(lua, "canvas.circle geometry must be numeric");
+    values[i] = static_cast<float>(lua_tonumber(lua, i + 1));
+    if (!finite(values[i]))
+      return luaL_error(lua, "canvas.circle geometry must be finite");
+  }
+  if (values[2] <= 0.0F)
+    return luaL_error(lua, "canvas.circle radius must be positive");
+  float color[4]{};
+  if (!read_color(lua, 4, color))
+    return luaL_error(lua, "canvas.circle color must be an RGBA array in [0, 1]");
+  if (!emit_rectangle(runtime, values[0] - values[2], values[1] - values[2],
+                      values[2] * 2.0F, values[2] * 2.0F, color, values[2]))
+    return luaL_error(lua, "unable to record Lua canvas circle");
+  return 0;
+}
+
+int canvas_ellipse(lua_State* lua) {
+  auto* runtime = *static_cast<Runtime**>(lua_getextraspace(lua));
+  if (runtime->context == nullptr || runtime->staging == nullptr)
+    return luaL_error(lua, "canvas used outside a render call");
+  if (lua_gettop(lua) != 5)
+    return luaL_error(lua, "canvas.ellipse expects x, y, radius_x, radius_y, and color");
+  float values[4]{};
+  for (int i = 0; i < 4; ++i) {
+    if (!lua_isnumber(lua, i + 1))
+      return luaL_error(lua, "canvas.ellipse geometry must be numeric");
+    values[i] = static_cast<float>(lua_tonumber(lua, i + 1));
+    if (!finite(values[i]))
+      return luaL_error(lua, "canvas.ellipse geometry must be finite");
+  }
+  if (values[2] <= 0.0F || values[3] <= 0.0F)
+    return luaL_error(lua, "canvas.ellipse radii must be positive");
+  float color[4]{};
+  if (!read_color(lua, 5, color))
+    return luaL_error(lua, "canvas.ellipse color must be an RGBA array in [0, 1]");
+  constexpr uint32_t strips = 96;
+  const float strip_height = values[3] * 2.0F / strips;
+  for (uint32_t i = 0; i < strips; ++i) {
+    const float y = -values[3] + (static_cast<float>(i) + 0.5F) * strip_height;
+    const float ratio = y / values[3];
+    const float half_width = values[2] * std::sqrt(std::max(0.0F, 1.0F - ratio * ratio));
+    if (!emit_rectangle(runtime, values[0] - half_width, values[1] + y - strip_height * 0.5F,
+                        half_width * 2.0F, strip_height + 0.05F, color, 0.0F))
+      return luaL_error(lua, "unable to record Lua canvas ellipse");
+  }
+  return 0;
+}
+
+bool draw_line(Runtime* runtime, float x1, float y1, float x2, float y2,
+               float thickness, const float color[4]) {
+  const double dx = static_cast<double>(x2) - x1;
+  const double dy = static_cast<double>(y2) - y1;
+  const double distance = std::hypot(dx, dy);
+  const auto steps = static_cast<uint32_t>(std::clamp(
+      std::ceil(distance / std::max(0.5, static_cast<double>(thickness) * 0.45)),
+      1.0, 2048.0));
+  for (uint32_t step = 0; step <= steps; ++step) {
+    const float t = static_cast<float>(step) / steps;
+    const float x = x1 + (x2 - x1) * t;
+    const float y = y1 + (y2 - y1) * t;
+    if (!emit_rectangle(runtime, x - thickness * 0.5F,
+                        y - thickness * 0.5F, thickness, thickness, color,
+                        thickness * 0.5F))
+      return false;
+  }
+  return true;
+}
+
+int canvas_line(lua_State* lua) {
+  auto* runtime = *static_cast<Runtime**>(lua_getextraspace(lua));
+  if (runtime->context == nullptr || runtime->staging == nullptr)
+    return luaL_error(lua, "canvas used outside a render call");
+  const int count = lua_gettop(lua);
+  if (count != 5 && count != 6)
+    return luaL_error(lua, "canvas.line expects x1, y1, x2, y2, color, and optional thickness");
+  float values[4]{};
+  for (int i = 0; i < 4; ++i) {
+    if (!lua_isnumber(lua, i + 1))
+      return luaL_error(lua, "canvas.line geometry must be numeric");
+    values[i] = static_cast<float>(lua_tonumber(lua, i + 1));
+    if (!finite(values[i]))
+      return luaL_error(lua, "canvas.line geometry must be finite");
+  }
+  float color[4]{};
+  if (!read_color(lua, 5, color))
+    return luaL_error(lua, "canvas.line color must be an RGBA array in [0, 1]");
+  float thickness = 2.0F;
+  if (count == 6) {
+    if (!lua_isnumber(lua, 6))
+      return luaL_error(lua, "canvas.line thickness must be numeric");
+    thickness = static_cast<float>(lua_tonumber(lua, 6));
+  }
+  if (!finite(thickness) || thickness <= 0.0F)
+    return luaL_error(lua, "canvas.line thickness must be positive and finite");
+  if (!draw_line(runtime, values[0], values[1], values[2], values[3], thickness, color))
+    return luaL_error(lua, "unable to record Lua canvas line");
+  return 0;
+}
+
+int canvas_curve(lua_State* lua) {
+  auto* runtime = *static_cast<Runtime**>(lua_getextraspace(lua));
+  if (runtime->context == nullptr || runtime->staging == nullptr)
+    return luaL_error(lua, "canvas used outside a render call");
+  const int count = lua_gettop(lua);
+  if (count != 9 && count != 10)
+    return luaL_error(lua, "canvas.curve expects four points, color, and optional thickness");
+  float p[8]{};
+  for (int i = 0; i < 8; ++i) {
+    if (!lua_isnumber(lua, i + 1))
+      return luaL_error(lua, "canvas.curve points must be numeric");
+    p[i] = static_cast<float>(lua_tonumber(lua, i + 1));
+    if (!finite(p[i]))
+      return luaL_error(lua, "canvas.curve points must be finite");
+  }
+  float color[4]{};
+  if (!read_color(lua, 9, color))
+    return luaL_error(lua, "canvas.curve color must be an RGBA array in [0, 1]");
+  float thickness = 2.0F;
+  if (count == 10) {
+    if (!lua_isnumber(lua, 10))
+      return luaL_error(lua, "canvas.curve thickness must be numeric");
+    thickness = static_cast<float>(lua_tonumber(lua, 10));
+  }
+  if (!finite(thickness) || thickness <= 0.0F)
+    return luaL_error(lua, "canvas.curve thickness must be positive and finite");
+  const double estimate = std::hypot(p[2] - p[0], p[3] - p[1]) +
+      std::hypot(p[4] - p[2], p[5] - p[3]) +
+      std::hypot(p[6] - p[4], p[7] - p[5]);
+  const uint32_t segments = static_cast<uint32_t>(std::clamp(
+      std::ceil(estimate / std::max(0.5, static_cast<double>(thickness) * 0.45)),
+      1.0, 2048.0));
+  float previous_x = p[0];
+  float previous_y = p[1];
+  for (uint32_t i = 1; i <= segments; ++i) {
+    const float t = static_cast<float>(i) / segments;
+    const float u = 1.0F - t;
+    const float x = u*u*u*p[0] + 3*u*u*t*p[2] + 3*u*t*t*p[4] + t*t*t*p[6];
+    const float y = u*u*u*p[1] + 3*u*u*t*p[3] + 3*u*t*t*p[5] + t*t*t*p[7];
+    if (!draw_line(runtime, previous_x, previous_y, x, y, thickness, color))
+      return luaL_error(lua, "unable to record Lua canvas curve");
+    previous_x = x;
+    previous_y = y;
+  }
+  return 0;
+}
+
 bool valid_options(const lattice_canvas_lua_options_v1* options) {
   return options != nullptr && options->struct_size >= sizeof(*options) &&
          (options->max_memory_bytes == 0 ||
@@ -204,9 +401,17 @@ int canvas_rect(lua_State* lua) {
 }
 
 void push_canvas(lua_State* lua) {
-  lua_createtable(lua, 0, 1);
+  lua_createtable(lua, 0, 5);
   lua_pushcfunction(lua, canvas_rect);
   lua_setfield(lua, -2, "rect");
+  lua_pushcfunction(lua, canvas_circle);
+  lua_setfield(lua, -2, "circle");
+  lua_pushcfunction(lua, canvas_ellipse);
+  lua_setfield(lua, -2, "ellipse");
+  lua_pushcfunction(lua, canvas_line);
+  lua_setfield(lua, -2, "line");
+  lua_pushcfunction(lua, canvas_curve);
+  lua_setfield(lua, -2, "curve");
 }
 
 
