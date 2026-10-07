@@ -40,6 +40,7 @@ struct Runtime {
   const lattice_canvas_lua_context_v1* context = nullptr;
   lattice_render_command_list_v2* staging = nullptr;
   int render_ref = LUA_NOREF;
+  uint32_t requested_bar_count = 0;
   lua_State* lua = nullptr;
 
   ~Runtime() {
@@ -518,8 +519,25 @@ bool initialize_runtime(OwnedRuntime* owned,
   lua_pop(runtime.lua, 1);
   lua_getfield(runtime.lua, -1, "render");
   const bool has_render = lua_isfunction(runtime.lua, -1);
-  if (!correct_api || !has_render) {
+  lua_pop(runtime.lua, 1);
+  lua_getfield(runtime.lua, -1, "bar_count");
+  if (lua_isnil(runtime.lua, -1)) {
+    runtime.requested_bar_count = 0;
+  } else if (lua_isinteger(runtime.lua, -1) &&
+             lua_tointeger(runtime.lua, -1) >= 0 &&
+             lua_tointeger(runtime.lua, -1) <=
+                 LATTICE_CANVAS_LUA_MAX_REQUESTED_BARS) {
+    runtime.requested_bar_count =
+        static_cast<uint32_t>(lua_tointeger(runtime.lua, -1));
+  } else {
     lua_pop(runtime.lua, 2);
+    if (error != nullptr)
+      *error = "Lua view bar_count must be an integer from 0 to 1024";
+    return false;
+  }
+  lua_pop(runtime.lua, 1);
+  if (!correct_api || !has_render) {
+    lua_pop(runtime.lua, 1);
     if (error != nullptr)
       *error = "Lua canvas view must define api_version 1 and render(ctx, canvas)";
     return false;
@@ -584,6 +602,15 @@ extern "C" lattice_canvas_lua_view* lattice_canvas_lua_view_create_v1(
 extern "C" void lattice_canvas_lua_view_destroy(
     lattice_canvas_lua_view* view) {
   delete view;
+}
+
+extern "C" lattice_canvas_lua_result_v1
+lattice_canvas_lua_view_get_bar_count_v1(
+    const lattice_canvas_lua_view* view, uint32_t* bar_count) {
+  if (view == nullptr || view->active == nullptr || bar_count == nullptr)
+    return LATTICE_CANVAS_LUA_RESULT_INVALID_ARGUMENT;
+  *bar_count = view->active->runtime.requested_bar_count;
+  return LATTICE_CANVAS_LUA_RESULT_OK;
 }
 
 extern "C" lattice_canvas_lua_result_v1 lattice_canvas_lua_view_load_v1(

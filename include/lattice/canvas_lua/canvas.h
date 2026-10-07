@@ -24,6 +24,7 @@ extern "C" {
 
 #define LATTICE_CANVAS_LUA_ABI_VERSION 1u
 #define LATTICE_CANVAS_LUA_THEME_COLOR_COUNT 9u
+#define LATTICE_CANVAS_LUA_MAX_REQUESTED_BARS 1024u
 
 typedef struct lattice_canvas_lua_view lattice_canvas_lua_view;
 
@@ -105,6 +106,11 @@ lattice_canvas_lua_view_create_v1(
     const lattice_canvas_lua_options_v1 *options);
 LATTICE_CANVAS_LUA_API void lattice_canvas_lua_view_destroy(
     lattice_canvas_lua_view *view);
+/* Returns the view's requested spectrum bar count. A value of zero means the
+ * view does not consume spectrum data. Views may request up to 1024 bars. */
+LATTICE_CANVAS_LUA_API lattice_canvas_lua_result_v1
+lattice_canvas_lua_view_get_bar_count_v1(
+    const lattice_canvas_lua_view *view, uint32_t *bar_count);
 /* Loads into a candidate Lua state and replaces the active script only after
  * parsing, initialization, and API validation succeed. */
 LATTICE_CANVAS_LUA_API lattice_canvas_lua_result_v1
@@ -112,6 +118,7 @@ lattice_canvas_lua_view_load_v1(lattice_canvas_lua_view *view,
                                 const char *script_path,
                                 char *error_buffer, size_t error_buffer_size);
 /* The script returns { api_version = 1, render = function(ctx, canvas) ... }.
+ * Optional bar_count metadata requests 0..1024 spectrum bars from the host.
  * The canvas table provides rect, filled circle and ellipse, line, and cubic
  * Bezier curve primitives. Line and curve thickness is optional.
  * Script commands are staged and appended after script success. If the
