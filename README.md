@@ -60,8 +60,10 @@ top-left, and increase downward. `ctx.theme.colors` exposes RGBA arrays for the 
 `accent`, `on_accent`, `focus`, and `danger`. Host-defined data is available
 under `ctx.data`; audio consumers can pass normalized visualizer snapshots
 there without making this library depend on audio capture or analysis.
-`examples/bars.lua` demonstrates the expected `ctx.data.bars` input shape and
-is installed under `share/lattice-canvas-lua/examples` for reference.
+`examples/bars.lua` demonstrates the expected `ctx.data.bars` input shape.
+`examples/digital-clock.lua` draws a seven-segment clock using the host's
+monotonic `ctx.time` value. Both examples are installed under
+`share/lattice-canvas-lua/examples` for reference.
 
 ## Build
 

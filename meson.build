@@ -30,7 +30,9 @@ canvas_lua_library = library(
 
 install_headers('include/lattice/canvas_lua/canvas.h',
   subdir: 'lattice/canvas_lua')
-install_data('examples/bars.lua',
+install_data(
+  'examples/bars.lua',
+  'examples/digital-clock.lua',
   install_dir: get_option('datadir') / 'lattice-canvas-lua' / 'examples')
 
 pkg = import('pkgconfig')
