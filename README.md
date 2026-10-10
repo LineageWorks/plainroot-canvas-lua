@@ -18,25 +18,25 @@ stroke. Rectangles keep their optional corner radius before stroke arguments:
 return {
   api_version = 1,
   render = function(ctx, canvas)
-    local accent = ctx.theme.colors.accent
-    local outline = ctx.theme.colors.surface
+    local primary = ctx.theme.colors.primary
+    local container = ctx.theme.colors.surface_container_low
     local fill = {
       type = "linear",
       points = {{0, 0}, {1, 1}},
       stops = {
         {0, {0.1, 0.4, 0.9, 1}},
-        {0.5, accent},
+        {0.5, primary},
         {1, {0.9, 0.2, 0.5, 1}},
       },
     }
     local stroke = {
       type = "radial",
       points = {{0.5, 0.5}, {1, 0.5}},
-      stops = {{0, outline}, {1, accent}},
+      stops = {{0, container}, {1, primary}},
     }
     canvas.rect(8, 8, ctx.area.width - 16, 40, fill, 6, stroke, 2)
     canvas.circle(32, 80, 18, fill, stroke, 2)
-    canvas.ellipse(96, 80, 30, 18, accent, stroke, 2)
+    canvas.ellipse(96, 80, 30, 18, primary, stroke, 2)
   end,
 }
 ```
@@ -56,8 +56,11 @@ boundary, and a failed replacement leaves the last working script active.
 
 Coordinates are local to the supplied area, use logical units, start at the
 top-left, and increase downward. `ctx.theme.colors` exposes RGBA arrays for the semantic roles
-`canvas`, `surface`, `surface_variant`, `text_primary`, `text_secondary`,
-`accent`, `on_accent`, `focus`, and `danger`. Host-defined data is available
+`primary`, `on_primary`, `surface_container_low`, `surface_container`,
+`surface`, `surface_variant`, `on_surface`, and `on_surface_variant`, alongside
+the compatibility aliases `canvas`, `text_primary`, `text_secondary`,
+`accent`, `on_accent`, `focus`, and `danger` (`primary` and `accent` share the
+same value; so do `on_primary` and `on_accent`). Host-defined data is available
 under `ctx.data`; audio consumers can pass normalized visualizer snapshots
 there without making this library depend on audio capture or analysis.
 `examples/bars.lua` demonstrates the expected `ctx.data.bars` input shape.

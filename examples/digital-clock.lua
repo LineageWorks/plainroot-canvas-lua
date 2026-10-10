@@ -12,8 +12,9 @@ return {
     local face_width = width - margin * 2
     local face_height = height - margin * 2
 
-    canvas.rect(margin, margin, face_width, face_height, colors.surface,
-                size * 0.08, colors.surface_variant, math.max(1, size * 0.008))
+    canvas.rect(margin, margin, face_width, face_height,
+                colors.surface_container_low, size * 0.08,
+                colors.surface_container, math.max(1, size * 0.008))
 
     -- Split elapsed time into hours, minutes, and seconds. Wrapping at 24h
     -- keeps the display compact while still making it useful as a clock demo.
@@ -51,8 +52,8 @@ return {
     local content_width = digit_count * digit_width + separators_width + spacing * 6
     local x = (width - content_width) / 2
     local y = (height - digit_height) / 2
-    local active = colors.accent
-    local inactive = colors.surface_variant
+    local active = colors.primary
+    local inactive = colors.surface_container
     local blink = seconds % 2 == 0
 
     local function segment(px, py, segment_width, segment_height, enabled)

@@ -12,7 +12,7 @@ return {
 
     local gap = math.max(2, width * 0.008)
     local bar_width = math.max(1, (width - gap * (count - 1)) / count)
-    local color = ctx.theme.colors.accent
+    local color = ctx.theme.colors.primary
     for index, level in ipairs(bars) do
       local bounded = math.max(0, math.min(1, level))
       local bar_height = math.max(2, bounded * height * 0.82)

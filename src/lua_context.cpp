@@ -77,7 +77,7 @@ void push_value(lua_State* lua, const lattice_canvas_lua_value_v1& value) {
 
 void push_theme(lua_State* lua, const lattice_canvas_lua_theme_v1& theme) {
   lua_createtable(lua, 0, 3);
-  lua_createtable(lua, 0, LATTICE_CANVAS_LUA_THEME_COLOR_COUNT);
+  lua_createtable(lua, 0, LATTICE_CANVAS_LUA_THEME_COLOR_COUNT + 7);
   for (uint32_t index = 0; index < LATTICE_CANVAS_LUA_THEME_COLOR_COUNT;
        ++index) {
     lua_createtable(lua, 4, 0);
@@ -87,6 +87,17 @@ void push_theme(lua_State* lua, const lattice_canvas_lua_theme_v1& theme) {
     }
     lua_setfield(lua, -2, kThemeNames[index]);
   }
+  const auto alias = [lua](const char* name, const char* source) {
+    lua_getfield(lua, -1, source);
+    lua_setfield(lua, -2, name);
+  };
+  alias("primary", "accent");
+  alias("on_primary", "on_accent");
+  alias("on_surface", "text_primary");
+  alias("on_surface_variant", "text_secondary");
+  alias("error", "danger");
+  alias("surface_container_low", "surface");
+  alias("surface_container", "surface_variant");
   lua_setfield(lua, -2, "colors");
   lua_pushboolean(lua, (theme.flags & LATTICE_CANVAS_LUA_THEME_DARK) != 0);
   lua_setfield(lua, -2, "dark");
