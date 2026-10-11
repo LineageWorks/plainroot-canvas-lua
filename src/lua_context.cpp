@@ -5,34 +5,34 @@
 #include <cmath>
 #include <string>
 
-namespace lattice::canvas_lua {
+namespace plainroot::canvas_lua {
 namespace {
 constexpr uint32_t kMaximumValueDepth = 16;
 constexpr uint32_t kMaximumValueNodes = 65536;
-constexpr std::array<const char*, LATTICE_CANVAS_LUA_THEME_COLOR_COUNT>
+constexpr std::array<const char*, PLAINROOT_CANVAS_LUA_THEME_COLOR_COUNT>
     kThemeNames{"canvas", "surface", "surface_variant", "text_primary",
                 "text_secondary", "accent", "on_accent", "focus", "danger"};
 bool finite(float value) { return std::isfinite(value); }
 
-bool valid_value(const lattice_canvas_lua_value_v1* value, uint32_t depth,
+bool valid_value(const plainroot_canvas_lua_value_v1* value, uint32_t depth,
                  uint32_t* nodes) {
   if (value == nullptr || value->struct_size < sizeof(*value) ||
       depth > kMaximumValueDepth || ++*nodes > kMaximumValueNodes)
     return false;
   if (value->name_length != 0 && value->name == nullptr) return false;
   switch (value->type) {
-    case LATTICE_CANVAS_LUA_VALUE_BOOLEAN:
+    case PLAINROOT_CANVAS_LUA_VALUE_BOOLEAN:
       return value->boolean_value <= 1;
-    case LATTICE_CANVAS_LUA_VALUE_NUMBER:
+    case PLAINROOT_CANVAS_LUA_VALUE_NUMBER:
       return std::isfinite(value->number_value);
-    case LATTICE_CANVAS_LUA_VALUE_STRING:
+    case PLAINROOT_CANVAS_LUA_VALUE_STRING:
       return value->string_length == 0 || value->string_value != nullptr;
-    case LATTICE_CANVAS_LUA_VALUE_ARRAY:
-    case LATTICE_CANVAS_LUA_VALUE_OBJECT:
+    case PLAINROOT_CANVAS_LUA_VALUE_ARRAY:
+    case PLAINROOT_CANVAS_LUA_VALUE_OBJECT:
       if (value->child_count != 0 && value->children == nullptr) return false;
       for (uint32_t index = 0; index < value->child_count; ++index) {
         const auto& child = value->children[index];
-        if ((value->type == LATTICE_CANVAS_LUA_VALUE_OBJECT &&
+        if ((value->type == PLAINROOT_CANVAS_LUA_VALUE_OBJECT &&
              (child.name == nullptr || child.name_length == 0)) ||
             !valid_value(&child, depth + 1, nodes))
           return false;
@@ -43,28 +43,28 @@ bool valid_value(const lattice_canvas_lua_value_v1* value, uint32_t depth,
   }
 }
 
-void push_value(lua_State* lua, const lattice_canvas_lua_value_v1& value) {
+void push_value(lua_State* lua, const plainroot_canvas_lua_value_v1& value) {
   switch (value.type) {
-    case LATTICE_CANVAS_LUA_VALUE_BOOLEAN:
+    case PLAINROOT_CANVAS_LUA_VALUE_BOOLEAN:
       lua_pushboolean(lua, value.boolean_value != 0);
       return;
-    case LATTICE_CANVAS_LUA_VALUE_NUMBER:
+    case PLAINROOT_CANVAS_LUA_VALUE_NUMBER:
       lua_pushnumber(lua, value.number_value);
       return;
-    case LATTICE_CANVAS_LUA_VALUE_STRING:
+    case PLAINROOT_CANVAS_LUA_VALUE_STRING:
       lua_pushlstring(lua, value.string_value == nullptr ? "" : value.string_value,
                       value.string_length);
       return;
-    case LATTICE_CANVAS_LUA_VALUE_ARRAY:
-    case LATTICE_CANVAS_LUA_VALUE_OBJECT:
-      lua_createtable(lua, value.type == LATTICE_CANVAS_LUA_VALUE_ARRAY
+    case PLAINROOT_CANVAS_LUA_VALUE_ARRAY:
+    case PLAINROOT_CANVAS_LUA_VALUE_OBJECT:
+      lua_createtable(lua, value.type == PLAINROOT_CANVAS_LUA_VALUE_ARRAY
                                ? static_cast<int>(value.child_count) : 0,
-                       value.type == LATTICE_CANVAS_LUA_VALUE_OBJECT
+                       value.type == PLAINROOT_CANVAS_LUA_VALUE_OBJECT
                                ? static_cast<int>(value.child_count) : 0);
       for (uint32_t index = 0; index < value.child_count; ++index) {
         const auto& child = value.children[index];
         push_value(lua, child);
-        if (value.type == LATTICE_CANVAS_LUA_VALUE_ARRAY) {
+        if (value.type == PLAINROOT_CANVAS_LUA_VALUE_ARRAY) {
           lua_rawseti(lua, -2, static_cast<lua_Integer>(index + 1));
         } else {
           lua_setfield(lua, -2, std::string(child.name, child.name_length).c_str());
@@ -75,10 +75,10 @@ void push_value(lua_State* lua, const lattice_canvas_lua_value_v1& value) {
 }
 
 
-void push_theme(lua_State* lua, const lattice_canvas_lua_theme_v1& theme) {
+void push_theme(lua_State* lua, const plainroot_canvas_lua_theme_v1& theme) {
   lua_createtable(lua, 0, 3);
-  lua_createtable(lua, 0, LATTICE_CANVAS_LUA_THEME_COLOR_COUNT + 7);
-  for (uint32_t index = 0; index < LATTICE_CANVAS_LUA_THEME_COLOR_COUNT;
+  lua_createtable(lua, 0, PLAINROOT_CANVAS_LUA_THEME_COLOR_COUNT + 7);
+  for (uint32_t index = 0; index < PLAINROOT_CANVAS_LUA_THEME_COLOR_COUNT;
        ++index) {
     lua_createtable(lua, 4, 0);
     for (int channel = 0; channel < 4; ++channel) {
@@ -99,16 +99,16 @@ void push_theme(lua_State* lua, const lattice_canvas_lua_theme_v1& theme) {
   alias("surface_container_low", "surface");
   alias("surface_container", "surface_variant");
   lua_setfield(lua, -2, "colors");
-  lua_pushboolean(lua, (theme.flags & LATTICE_CANVAS_LUA_THEME_DARK) != 0);
+  lua_pushboolean(lua, (theme.flags & PLAINROOT_CANVAS_LUA_THEME_DARK) != 0);
   lua_setfield(lua, -2, "dark");
   lua_pushboolean(lua,
-                  (theme.flags & LATTICE_CANVAS_LUA_THEME_HIGH_CONTRAST) != 0);
+                  (theme.flags & PLAINROOT_CANVAS_LUA_THEME_HIGH_CONTRAST) != 0);
   lua_setfield(lua, -2, "high_contrast");
 }
 
 }  // namespace
 
-void push_context(lua_State* lua, const lattice_canvas_lua_context_v1& context) {
+void push_context(lua_State* lua, const plainroot_canvas_lua_context_v1& context) {
   lua_createtable(lua, 0, 7);
   lua_createtable(lua, 0, 5);
   lua_pushnumber(lua, context.area.width); lua_setfield(lua, -2, "width");
@@ -133,7 +133,7 @@ void push_context(lua_State* lua, const lattice_canvas_lua_context_v1& context) 
 }
 
 
-bool valid_context(const lattice_canvas_lua_context_v1* context) {
+bool valid_context(const plainroot_canvas_lua_context_v1* context) {
   if (context == nullptr || context->struct_size < sizeof(*context) ||
       context->area.struct_size < sizeof(context->area) ||
       context->theme.struct_size < sizeof(context->theme) ||
@@ -143,8 +143,8 @@ bool valid_context(const lattice_canvas_lua_context_v1* context) {
       context->area.height <= 0.0F || context->area.scale <= 0.0F ||
       !finite(context->area.x + context->area.width) ||
       !finite(context->area.y + context->area.height) ||
-      (context->theme.flags & ~(LATTICE_CANVAS_LUA_THEME_DARK |
-                                LATTICE_CANVAS_LUA_THEME_HIGH_CONTRAST)) != 0 ||
+      (context->theme.flags & ~(PLAINROOT_CANVAS_LUA_THEME_DARK |
+                                PLAINROOT_CANVAS_LUA_THEME_HIGH_CONTRAST)) != 0 ||
       !std::isfinite(context->time_seconds) ||
       !std::isfinite(context->delta_seconds) || context->delta_seconds < 0.0 ||
       (context->data_count != 0 && context->data == nullptr))
@@ -163,4 +163,4 @@ bool valid_context(const lattice_canvas_lua_context_v1* context) {
 }
 
 
-}  // namespace lattice::canvas_lua
+}  // namespace plainroot::canvas_lua

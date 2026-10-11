@@ -1,7 +1,7 @@
-# lattice-canvas-lua
+# plainroot-canvas-lua
 
-`lattice-canvas-lua` hosts Lua 5.4 view scripts and records their drawing into
-`lattice-render` command lists. The host supplies the logical render area,
+`plainroot-canvas-lua` hosts Lua 5.4 view scripts and records their drawing into
+`plainroot-render` command lists. The host supplies the logical render area,
 scale, semantic theme colors, time, and an arbitrary read-only data tree. The
 library does not access audio, UI, Wayland, or Vulkan APIs directly.
 
@@ -66,19 +66,19 @@ there without making this library depend on audio capture or analysis.
 `examples/bars.lua` demonstrates the expected `ctx.data.bars` input shape.
 `examples/digital-clock.lua` draws a seven-segment clock using the host's
 monotonic `ctx.time` value. Both examples are installed under
-`share/lattice-canvas-lua/examples` for reference.
+`share/plainroot-canvas-lua/examples` for reference.
 
 ## Build
 
 ```sh
 meson setup builddir --prefix=/usr/local \
-  -Dpkg_config_path=/path/to/lattice-render/build/meson-uninstalled
+  -Dpkg_config_path=/path/to/plainroot-render/build/meson-uninstalled
 meson compile -C builddir
 meson install -C builddir
 ```
 
-Consumers use the installed `lattice-canvas-lua` pkg-config module and
-`<lattice/canvas_lua/canvas.h>` C API.
+Consumers use the installed `plainroot-canvas-lua` pkg-config module and
+`<plainroot/canvas_lua/canvas.h>` C API.
 
 ## License
 

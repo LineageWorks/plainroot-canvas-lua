@@ -1,0 +1,139 @@
+#ifndef PLAINROOT_CANVAS_LUA_CANVAS_H
+#define PLAINROOT_CANVAS_LUA_CANVAS_H
+
+#include <plainroot/render/render.h>
+
+#include <stddef.h>
+#include <stdint.h>
+
+#if defined _WIN32 || defined __CYGWIN__
+#  ifdef PLAINROOT_CANVAS_LUA_BUILD
+#    define PLAINROOT_CANVAS_LUA_API __declspec(dllexport)
+#  else
+#    define PLAINROOT_CANVAS_LUA_API __declspec(dllimport)
+#  endif
+#elif defined __GNUC__
+#  define PLAINROOT_CANVAS_LUA_API __attribute__((visibility("default")))
+#else
+#  define PLAINROOT_CANVAS_LUA_API
+#endif
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define PLAINROOT_CANVAS_LUA_ABI_VERSION 1u
+#define PLAINROOT_CANVAS_LUA_THEME_COLOR_COUNT 9u
+#define PLAINROOT_CANVAS_LUA_MAX_REQUESTED_BARS 1024u
+
+typedef struct plainroot_canvas_lua_view plainroot_canvas_lua_view;
+
+typedef enum plainroot_canvas_lua_result_v1 {
+  PLAINROOT_CANVAS_LUA_RESULT_OK = 0,
+  PLAINROOT_CANVAS_LUA_RESULT_INVALID_ARGUMENT = 1,
+  PLAINROOT_CANVAS_LUA_RESULT_LIMIT_EXCEEDED = 2,
+  PLAINROOT_CANVAS_LUA_RESULT_SCRIPT_ERROR = 3,
+  PLAINROOT_CANVAS_LUA_RESULT_RENDER_ERROR = 4,
+  PLAINROOT_CANVAS_LUA_RESULT_OUT_OF_MEMORY = 5,
+} plainroot_canvas_lua_result_v1;
+
+typedef enum plainroot_canvas_lua_value_type_v1 {
+  PLAINROOT_CANVAS_LUA_VALUE_BOOLEAN = 1,
+  PLAINROOT_CANVAS_LUA_VALUE_NUMBER = 2,
+  PLAINROOT_CANVAS_LUA_VALUE_STRING = 3,
+  PLAINROOT_CANVAS_LUA_VALUE_ARRAY = 4,
+  PLAINROOT_CANVAS_LUA_VALUE_OBJECT = 5,
+} plainroot_canvas_lua_value_type_v1;
+
+/* A borrowed, recursively nested value tree copied into Lua tables for one
+ * render call. OBJECT children require names; ARRAY children ignore names. */
+typedef struct plainroot_canvas_lua_value_v1 {
+  uint32_t struct_size;
+  uint32_t type;
+  const char *name;
+  uint32_t name_length;
+  uint8_t boolean_value;
+  double number_value;
+  const char *string_value;
+  uint32_t string_length;
+  const struct plainroot_canvas_lua_value_v1 *children;
+  uint32_t child_count;
+} plainroot_canvas_lua_value_v1;
+
+typedef struct plainroot_canvas_lua_options_v1 {
+  uint32_t struct_size;
+  size_t max_memory_bytes;
+  uint64_t max_instructions_per_call;
+  uint32_t max_commands_per_call;
+} plainroot_canvas_lua_options_v1;
+
+typedef struct plainroot_canvas_lua_area_v1 {
+  uint32_t struct_size;
+  float x;
+  float y;
+  float width;
+  float height;
+  float scale;
+} plainroot_canvas_lua_area_v1;
+
+typedef struct plainroot_canvas_lua_theme_v1 {
+  uint32_t struct_size;
+  uint32_t flags;
+  float colors[PLAINROOT_CANVAS_LUA_THEME_COLOR_COUNT][4];
+} plainroot_canvas_lua_theme_v1;
+
+enum plainroot_canvas_lua_theme_flags_v1 {
+  PLAINROOT_CANVAS_LUA_THEME_DARK = 1u << 0,
+  PLAINROOT_CANVAS_LUA_THEME_HIGH_CONTRAST = 1u << 1,
+};
+
+typedef struct plainroot_canvas_lua_context_v1 {
+  uint32_t struct_size;
+  plainroot_canvas_lua_area_v1 area;
+  plainroot_canvas_lua_theme_v1 theme;
+  double time_seconds;
+  double delta_seconds;
+  uint64_t frame_index;
+  const plainroot_canvas_lua_value_v1 *data;
+  uint32_t data_count;
+} plainroot_canvas_lua_context_v1;
+
+PLAINROOT_CANVAS_LUA_API uint32_t plainroot_canvas_lua_abi_version(void);
+PLAINROOT_CANVAS_LUA_API plainroot_canvas_lua_result_v1
+plainroot_canvas_lua_options_default_v1(plainroot_canvas_lua_options_v1 *options);
+PLAINROOT_CANVAS_LUA_API plainroot_canvas_lua_view *
+plainroot_canvas_lua_view_create_v1(
+    const plainroot_canvas_lua_options_v1 *options);
+PLAINROOT_CANVAS_LUA_API void plainroot_canvas_lua_view_destroy(
+    plainroot_canvas_lua_view *view);
+/* Returns the view's requested spectrum bar count. A value of zero means the
+ * view does not consume spectrum data. Views may request up to 1024 bars. */
+PLAINROOT_CANVAS_LUA_API plainroot_canvas_lua_result_v1
+plainroot_canvas_lua_view_get_bar_count_v1(
+    const plainroot_canvas_lua_view *view, uint32_t *bar_count);
+/* Loads into a candidate Lua state and replaces the active script only after
+ * parsing, initialization, and API validation succeed. */
+PLAINROOT_CANVAS_LUA_API plainroot_canvas_lua_result_v1
+plainroot_canvas_lua_view_load_v1(plainroot_canvas_lua_view *view,
+                                const char *script_path,
+                                char *error_buffer, size_t error_buffer_size);
+/* The script returns { api_version = 1, render = function(ctx, canvas) ... }.
+ * Optional bar_count metadata requests 0..1024 spectrum bars from the host.
+ * The canvas table provides rectangles, circles, ellipses, lines, and cubic
+ * Bezier curves. Shape fills and strokes accept solid colors or linear/radial
+ * gradients with two to four color stops. Stroke width zero disables stroke.
+ * Lines and curves take a solid color and optional thickness.
+ * Script commands are staged and appended after script success. If the
+ * destination list rejects an append, earlier appends may remain. */
+PLAINROOT_CANVAS_LUA_API plainroot_canvas_lua_result_v1
+plainroot_canvas_lua_view_render_v1(
+    plainroot_canvas_lua_view *view,
+    const plainroot_canvas_lua_context_v1 *context,
+    plainroot_render_command_list_v2 *commands, char *error_buffer,
+    size_t error_buffer_size);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif

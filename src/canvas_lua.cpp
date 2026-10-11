@@ -1,4 +1,4 @@
-#include <lattice/canvas_lua/canvas.h>
+#include <plainroot/canvas_lua/canvas.h>
 #include "lua_context.hpp"
 
 extern "C" {
@@ -38,8 +38,8 @@ struct Runtime {
   uint32_t command_limit = kDefaultCommands;
   uint32_t command_count = 0;
   const char* error = nullptr;
-  const lattice_canvas_lua_context_v1* context = nullptr;
-  lattice_render_command_list_v2* staging = nullptr;
+  const plainroot_canvas_lua_context_v1* context = nullptr;
+  plainroot_render_command_list_v2* staging = nullptr;
   int render_ref = LUA_NOREF;
   uint32_t requested_bar_count = 0;
   lua_State* lua = nullptr;
@@ -59,8 +59,8 @@ struct OwnedRuntime {
 
 }  // namespace
 
-struct lattice_canvas_lua_view {
-  lattice_canvas_lua_options_v1 options{};
+struct plainroot_canvas_lua_view {
+  plainroot_canvas_lua_options_v1 options{};
   std::unique_ptr<OwnedRuntime> active;
 };
 
@@ -262,17 +262,17 @@ bool emit_rectangle(Runtime* runtime, float x, float y, float width,
                     bool ellipse = false) {
   const auto* context = runtime->context;
   if (++runtime->command_count > runtime->command_limit) return false;
-  lattice_render_command_v2 command{};
+  plainroot_render_command_v2 command{};
   command.struct_size = sizeof(command);
   command.base.struct_size = sizeof(command.base);
   if (paint.gradient) {
     command.base.type = static_cast<uint32_t>(
-        ellipse ? LATTICE_RENDER_COMMAND_GRADIENT_ELLIPSE
-                : LATTICE_RENDER_COMMAND_GRADIENT_RECTANGLE);
+        ellipse ? PLAINROOT_RENDER_COMMAND_GRADIENT_ELLIPSE
+                : PLAINROOT_RENDER_COMMAND_GRADIENT_RECTANGLE);
   } else {
     command.base.type = ellipse
-        ? static_cast<uint32_t>(LATTICE_RENDER_COMMAND_ELLIPSE)
-        : static_cast<uint32_t>(LATTICE_RENDER_COMMAND_RECTANGLE);
+        ? static_cast<uint32_t>(PLAINROOT_RENDER_COMMAND_ELLIPSE)
+        : static_cast<uint32_t>(PLAINROOT_RENDER_COMMAND_RECTANGLE);
   }
   std::copy(paint.color, paint.color + 4, command.base.color);
   command.base.x = context->area.x + x;
@@ -295,7 +295,7 @@ bool emit_rectangle(Runtime* runtime, float x, float y, float width,
   command.base.clip_y = context->area.y;
   command.base.clip_width = context->area.width;
   command.base.clip_height = context->area.height;
-  return lattice_render_command_list_v2_emit(runtime->staging, &command) != 0;
+  return plainroot_render_command_list_v2_emit(runtime->staging, &command) != 0;
 }
 
 bool emit_rectangle(Runtime* runtime, float x, float y, float width,
@@ -526,7 +526,7 @@ int canvas_curve(lua_State* lua) {
   return 0;
 }
 
-bool valid_options(const lattice_canvas_lua_options_v1* options) {
+bool valid_options(const plainroot_canvas_lua_options_v1* options) {
   return options != nullptr && options->struct_size >= sizeof(*options) &&
          (options->max_memory_bytes == 0 ||
           options->max_memory_bytes <= kMaximumMemory) &&
@@ -614,7 +614,7 @@ void push_canvas(lua_State* lua) {
 
 
 bool initialize_runtime(OwnedRuntime* owned,
-                        const lattice_canvas_lua_options_v1& options,
+                        const plainroot_canvas_lua_options_v1& options,
                         const char* path, std::string* error) {
   Runtime& runtime = owned->runtime;
   runtime.error = nullptr;
@@ -688,7 +688,7 @@ bool initialize_runtime(OwnedRuntime* owned,
   } else if (lua_isinteger(runtime.lua, -1) &&
              lua_tointeger(runtime.lua, -1) >= 0 &&
              lua_tointeger(runtime.lua, -1) <=
-                 LATTICE_CANVAS_LUA_MAX_REQUESTED_BARS) {
+                 PLAINROOT_CANVAS_LUA_MAX_REQUESTED_BARS) {
     runtime.requested_bar_count =
         static_cast<uint32_t>(lua_tointeger(runtime.lua, -1));
   } else {
@@ -710,14 +710,14 @@ bool initialize_runtime(OwnedRuntime* owned,
   return true;
 }
 
-bool copy_commands(const lattice_render_command_list_v2* source,
-                   lattice_render_command_list_v2* destination) {
-  const size_t count = lattice_render_command_list_v2_count(source);
+bool copy_commands(const plainroot_render_command_list_v2* source,
+                   plainroot_render_command_list_v2* destination) {
+  const size_t count = plainroot_render_command_list_v2_count(source);
   for (size_t index = 0; index < count; ++index) {
-    lattice_render_command_v2 command{};
+    plainroot_render_command_v2 command{};
     command.struct_size = sizeof(command);
-    if (!lattice_render_command_list_v2_get(source, index, &command) ||
-        !lattice_render_command_list_v2_emit(destination, &command))
+    if (!plainroot_render_command_list_v2_get(source, index, &command) ||
+        !plainroot_render_command_list_v2_emit(destination, &command))
       return false;
   }
   return true;
@@ -725,35 +725,35 @@ bool copy_commands(const lattice_render_command_list_v2* source,
 
 struct RenderStage {
   Runtime* runtime;
-  lattice_render_command_list_v2* commands;
+  plainroot_render_command_list_v2* commands;
   ~RenderStage() {
     runtime->context = nullptr;
     runtime->staging = nullptr;
-    lattice_render_command_list_v2_destroy(commands);
+    plainroot_render_command_list_v2_destroy(commands);
   }
 };
 
 }  // namespace
 
-extern "C" uint32_t lattice_canvas_lua_abi_version(void) {
-  return LATTICE_CANVAS_LUA_ABI_VERSION;
+extern "C" uint32_t plainroot_canvas_lua_abi_version(void) {
+  return PLAINROOT_CANVAS_LUA_ABI_VERSION;
 }
 
-extern "C" lattice_canvas_lua_result_v1
-lattice_canvas_lua_options_default_v1(lattice_canvas_lua_options_v1* options) {
-  if (options == nullptr) return LATTICE_CANVAS_LUA_RESULT_INVALID_ARGUMENT;
+extern "C" plainroot_canvas_lua_result_v1
+plainroot_canvas_lua_options_default_v1(plainroot_canvas_lua_options_v1* options) {
+  if (options == nullptr) return PLAINROOT_CANVAS_LUA_RESULT_INVALID_ARGUMENT;
   options->struct_size = sizeof(*options);
   options->max_memory_bytes = kDefaultMemory;
   options->max_instructions_per_call = kDefaultInstructions;
   options->max_commands_per_call = kDefaultCommands;
-  return LATTICE_CANVAS_LUA_RESULT_OK;
+  return PLAINROOT_CANVAS_LUA_RESULT_OK;
 }
 
-extern "C" lattice_canvas_lua_view* lattice_canvas_lua_view_create_v1(
-    const lattice_canvas_lua_options_v1* options) {
+extern "C" plainroot_canvas_lua_view* plainroot_canvas_lua_view_create_v1(
+    const plainroot_canvas_lua_options_v1* options) {
   if (!valid_options(options)) return nullptr;
   try {
-    auto view = std::make_unique<lattice_canvas_lua_view>();
+    auto view = std::make_unique<plainroot_canvas_lua_view>();
     view->options = *options;
     view->options.struct_size = sizeof(view->options);
     return view.release();
@@ -762,25 +762,25 @@ extern "C" lattice_canvas_lua_view* lattice_canvas_lua_view_create_v1(
   }
 }
 
-extern "C" void lattice_canvas_lua_view_destroy(
-    lattice_canvas_lua_view* view) {
+extern "C" void plainroot_canvas_lua_view_destroy(
+    plainroot_canvas_lua_view* view) {
   delete view;
 }
 
-extern "C" lattice_canvas_lua_result_v1
-lattice_canvas_lua_view_get_bar_count_v1(
-    const lattice_canvas_lua_view* view, uint32_t* bar_count) {
+extern "C" plainroot_canvas_lua_result_v1
+plainroot_canvas_lua_view_get_bar_count_v1(
+    const plainroot_canvas_lua_view* view, uint32_t* bar_count) {
   if (view == nullptr || view->active == nullptr || bar_count == nullptr)
-    return LATTICE_CANVAS_LUA_RESULT_INVALID_ARGUMENT;
+    return PLAINROOT_CANVAS_LUA_RESULT_INVALID_ARGUMENT;
   *bar_count = view->active->runtime.requested_bar_count;
-  return LATTICE_CANVAS_LUA_RESULT_OK;
+  return PLAINROOT_CANVAS_LUA_RESULT_OK;
 }
 
-extern "C" lattice_canvas_lua_result_v1 lattice_canvas_lua_view_load_v1(
-    lattice_canvas_lua_view* view, const char* script_path,
+extern "C" plainroot_canvas_lua_result_v1 plainroot_canvas_lua_view_load_v1(
+    plainroot_canvas_lua_view* view, const char* script_path,
     char* error_buffer, size_t error_buffer_size) {
   if (view == nullptr || script_path == nullptr || script_path[0] == '\0')
-    return LATTICE_CANVAS_LUA_RESULT_INVALID_ARGUMENT;
+    return PLAINROOT_CANVAS_LUA_RESULT_INVALID_ARGUMENT;
   try {
     auto candidate = std::make_unique<OwnedRuntime>();
     std::string error;
@@ -789,41 +789,41 @@ extern "C" lattice_canvas_lua_result_v1 lattice_canvas_lua_view_load_v1(
     return error.find("memory") != std::string::npos ||
                    error.find("instruction limit") != std::string::npos ||
                    error.find("source limit") != std::string::npos
-                 ? LATTICE_CANVAS_LUA_RESULT_LIMIT_EXCEEDED
-                 : LATTICE_CANVAS_LUA_RESULT_SCRIPT_ERROR;
+                 ? PLAINROOT_CANVAS_LUA_RESULT_LIMIT_EXCEEDED
+                 : PLAINROOT_CANVAS_LUA_RESULT_SCRIPT_ERROR;
     }
     view->active = std::move(candidate);
     set_error(error_buffer, error_buffer_size, "");
-    return LATTICE_CANVAS_LUA_RESULT_OK;
+    return PLAINROOT_CANVAS_LUA_RESULT_OK;
   } catch (const std::bad_alloc&) {
     set_error(error_buffer, error_buffer_size, "out of memory loading Lua view");
-    return LATTICE_CANVAS_LUA_RESULT_OUT_OF_MEMORY;
+    return PLAINROOT_CANVAS_LUA_RESULT_OUT_OF_MEMORY;
   } catch (...) {
     set_error(error_buffer, error_buffer_size, "unexpected error loading Lua view");
-    return LATTICE_CANVAS_LUA_RESULT_SCRIPT_ERROR;
+    return PLAINROOT_CANVAS_LUA_RESULT_SCRIPT_ERROR;
   }
 }
 
-extern "C" lattice_canvas_lua_result_v1 lattice_canvas_lua_view_render_v1(
-    lattice_canvas_lua_view* view,
-    const lattice_canvas_lua_context_v1* context,
-    lattice_render_command_list_v2* commands, char* error_buffer,
+extern "C" plainroot_canvas_lua_result_v1 plainroot_canvas_lua_view_render_v1(
+    plainroot_canvas_lua_view* view,
+    const plainroot_canvas_lua_context_v1* context,
+    plainroot_render_command_list_v2* commands, char* error_buffer,
     size_t error_buffer_size) {
   if (view == nullptr || view->active == nullptr || commands == nullptr ||
-      !lattice::canvas_lua::valid_context(context))
-    return LATTICE_CANVAS_LUA_RESULT_INVALID_ARGUMENT;
+      !plainroot::canvas_lua::valid_context(context))
+    return PLAINROOT_CANVAS_LUA_RESULT_INVALID_ARGUMENT;
   try {
     Runtime& runtime = view->active->runtime;
     runtime.error = nullptr;
-    auto* staging = lattice_render_command_list_v2_create();
-    if (staging == nullptr) return LATTICE_CANVAS_LUA_RESULT_OUT_OF_MEMORY;
+    auto* staging = plainroot_render_command_list_v2_create();
+    if (staging == nullptr) return PLAINROOT_CANVAS_LUA_RESULT_OUT_OF_MEMORY;
     RenderStage stage{&runtime, staging};
     runtime.context = context;
     runtime.staging = staging;
     runtime.command_count = 0;
     runtime.instruction_count = 0;
     lua_rawgeti(runtime.lua, LUA_REGISTRYINDEX, runtime.render_ref);
-    lattice::canvas_lua::push_context(runtime.lua, *context);
+    plainroot::canvas_lua::push_context(runtime.lua, *context);
     push_canvas(runtime.lua);
     lua_sethook(runtime.lua, instruction_hook, LUA_MASKCOUNT, 1000);
     const int call_result = lua_pcall(runtime.lua, 2, 0, 0);
@@ -844,20 +844,20 @@ extern "C" lattice_canvas_lua_result_v1 lattice_canvas_lua_view_render_v1(
                                             std::string::npos
                                       : false);
       return limit_exceeded
-                 ? LATTICE_CANVAS_LUA_RESULT_LIMIT_EXCEEDED
-                 : LATTICE_CANVAS_LUA_RESULT_SCRIPT_ERROR;
+                 ? PLAINROOT_CANVAS_LUA_RESULT_LIMIT_EXCEEDED
+                 : PLAINROOT_CANVAS_LUA_RESULT_SCRIPT_ERROR;
     }
     if (!copy_commands(staging, commands)) {
       set_error(error_buffer, error_buffer_size, "unable to append Lua draw commands");
-      return LATTICE_CANVAS_LUA_RESULT_RENDER_ERROR;
+      return PLAINROOT_CANVAS_LUA_RESULT_RENDER_ERROR;
     }
     set_error(error_buffer, error_buffer_size, "");
-    return LATTICE_CANVAS_LUA_RESULT_OK;
+    return PLAINROOT_CANVAS_LUA_RESULT_OK;
   } catch (const std::bad_alloc&) {
     set_error(error_buffer, error_buffer_size, "out of memory rendering Lua view");
-    return LATTICE_CANVAS_LUA_RESULT_OUT_OF_MEMORY;
+    return PLAINROOT_CANVAS_LUA_RESULT_OUT_OF_MEMORY;
   } catch (...) {
     set_error(error_buffer, error_buffer_size, "unexpected error rendering Lua view");
-    return LATTICE_CANVAS_LUA_RESULT_SCRIPT_ERROR;
+    return PLAINROOT_CANVAS_LUA_RESULT_SCRIPT_ERROR;
   }
 }
