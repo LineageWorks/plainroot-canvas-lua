@@ -1,4 +1,5 @@
 #include <plainroot/canvas_lua/canvas.h>
+#include <plainroot/render/commands.hpp>
 #include "lua_context.hpp"
 
 extern "C" {
@@ -284,11 +285,27 @@ bool emit_rectangle(Runtime* runtime, float x, float y, float width,
   command.base.height = height;
   command.base.corner_radius = radius;
   if (paint.gradient) {
-    command.base.bar_channel = paint.gradient_kind;
-    command.base.bar_count = paint.stop_count;
-    command.base.spectrum = paint.stops;
-    command.base.spectrum_count = paint.stop_count * 5;
-    std::copy(paint.points, paint.points + 4, command.uv);
+    std::array<plainroot::render::GradientStop, 4> stops{};
+    for (uint32_t stop = 0; stop < paint.stop_count; ++stop) {
+      const size_t offset = static_cast<size_t>(stop) * 5;
+      stops[stop].offset = paint.stops[offset];
+      for (size_t component = 0; component < 4; ++component)
+        stops[stop].color[component] =
+            static_cast<float>(paint.stops[offset + component + 1]);
+    }
+    std::array<double, 20> packed_stops{};
+    const plainroot::render::GradientPayload payload{
+        .kind = static_cast<plainroot::render::GradientKind>(paint.gradient_kind),
+        .points = {paint.points[0], paint.points[1], paint.points[2],
+                   paint.points[3]},
+        .stops = std::span<const plainroot::render::GradientStop>(
+            stops.data(), paint.stop_count)};
+    if (!plainroot::render::make_gradient(
+            command.base,
+            ellipse ? plainroot::render::GradientShape::ellipse
+                    : plainroot::render::GradientShape::rectangle,
+            payload, &command, packed_stops))
+      return false;
   }
   command.base.has_clip = 1;
   command.base.clip_x = context->area.x;
