@@ -597,20 +597,38 @@ int canvas_polyline(lua_State* lua) {
     if (points[offset] > area->width || points[offset + 1] > area->height)
       return luaL_error(lua, "polyline coordinates must fit inside the render area");
   }
-  plainroot_render_command_v2 command{};
-  command.struct_size = sizeof(command);
-  command.base.struct_size = sizeof(command.base);
-  command.base.type = PLAINROOT_RENDER_COMMAND_POLYLINE;
-  command.base.x = area->x;
-  command.base.y = area->y;
-  command.base.width = area->width;
-  command.base.height = area->height;
-  command.base.corner_radius = thickness;
-  command.base.bar_count = static_cast<uint32_t>(point_count);
-  command.base.spectrum = points.data();
-  command.base.spectrum_count = static_cast<uint32_t>(points.size());
+  std::vector<plainroot::render::PolylinePoint> typed_points;
+  try {
+    typed_points.reserve(point_count);
+    for (size_t point = 0; point < point_count; ++point) {
+      const size_t offset = point * 6;
+      typed_points.push_back({
+          .x = points[offset], .y = points[offset + 1],
+          .color = {static_cast<float>(points[offset + 2]),
+                    static_cast<float>(points[offset + 3]),
+                    static_cast<float>(points[offset + 4]),
+                    static_cast<float>(points[offset + 5])}});
+    }
+  } catch (...) {
+    return luaL_error(lua, "unable to allocate typed Lua canvas polyline");
+  }
+  plainroot_render_command_v1 common{};
+  common.struct_size = sizeof(common);
+  common.x = area->x;
+  common.y = area->y;
+  common.width = area->width;
+  common.height = area->height;
   std::copy(points.begin() + 2, points.begin() + 6,
-            command.base.color);
+            common.color);
+  std::vector<double> packed_points;
+  plainroot_render_command_v2 command{};
+  try {
+    if (!plainroot::render::make_polyline(
+            common, thickness, typed_points, &command, packed_points))
+      return luaL_error(lua, "unable to build typed Lua canvas polyline");
+  } catch (...) {
+    return luaL_error(lua, "unable to allocate Lua canvas polyline payload");
+  }
   if (!plainroot_render_command_list_v2_emit(runtime->staging, &command))
     return luaL_error(lua, "unable to record Lua canvas polyline");
   return 0;
