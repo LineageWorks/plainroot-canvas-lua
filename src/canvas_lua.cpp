@@ -526,6 +526,79 @@ int canvas_curve(lua_State* lua) {
   return 0;
 }
 
+int canvas_polyline(lua_State* lua) {
+  auto* runtime = *static_cast<Runtime**>(lua_getextraspace(lua));
+  if (runtime->context == nullptr || runtime->staging == nullptr)
+    return luaL_error(lua, "canvas used outside a render call");
+  if (lua_gettop(lua) != 2 || !lua_istable(lua, 1) || !lua_isnumber(lua, 2))
+    return luaL_error(lua, "canvas.polyline expects colored points and thickness");
+  const int points_index = lua_absindex(lua, 1);
+  const size_t point_count = lua_rawlen(lua, points_index);
+  const float thickness = static_cast<float>(lua_tonumber(lua, 2));
+  if (point_count < 2 || point_count > 4096)
+    return luaL_error(lua, "canvas.polyline point count must be in [2, 4096]");
+  if (!finite(thickness) || thickness <= 0.0F)
+    return luaL_error(lua, "canvas.polyline thickness must be positive and finite");
+  if (++runtime->command_count > runtime->command_limit)
+    return luaL_error(lua, "Lua canvas command limit exceeded");
+
+  std::vector<double> points;
+  try {
+    points.reserve(point_count * 6);
+    for (size_t index = 0; index < point_count; ++index) {
+      lua_rawgeti(lua, points_index, static_cast<lua_Integer>(index + 1));
+      if (!lua_istable(lua, -1) || lua_rawlen(lua, -1) != 6) {
+        lua_pop(lua, 1);
+        return luaL_error(lua, "each polyline point must contain x, y, and RGBA");
+      }
+      const int point_index = lua_absindex(lua, -1);
+      for (int component = 0; component < 6; ++component) {
+        lua_rawgeti(lua, point_index, component + 1);
+        if (!lua_isnumber(lua, -1)) {
+          lua_pop(lua, 2);
+          return luaL_error(lua, "polyline point values must be numeric");
+        }
+        const double value = lua_tonumber(lua, -1);
+        lua_pop(lua, 1);
+        if (!std::isfinite(value) ||
+            (component < 2 && value < 0.0) ||
+            (component >= 2 && (value < 0.0 || value > 1.0))) {
+          lua_pop(lua, 1);
+          return luaL_error(lua, "polyline coordinates and colors are out of range");
+        }
+        points.push_back(value);
+      }
+      lua_pop(lua, 1);
+    }
+  } catch (...) {
+    return luaL_error(lua, "unable to allocate Lua canvas polyline");
+  }
+
+  const auto* area = &runtime->context->area;
+  for (size_t point = 0; point < point_count; ++point) {
+    const size_t offset = point * 6;
+    if (points[offset] > area->width || points[offset + 1] > area->height)
+      return luaL_error(lua, "polyline coordinates must fit inside the render area");
+  }
+  plainroot_render_command_v2 command{};
+  command.struct_size = sizeof(command);
+  command.base.struct_size = sizeof(command.base);
+  command.base.type = PLAINROOT_RENDER_COMMAND_POLYLINE;
+  command.base.x = area->x;
+  command.base.y = area->y;
+  command.base.width = area->width;
+  command.base.height = area->height;
+  command.base.corner_radius = thickness;
+  command.base.bar_count = static_cast<uint32_t>(point_count);
+  command.base.spectrum = points.data();
+  command.base.spectrum_count = static_cast<uint32_t>(points.size());
+  std::copy(points.begin() + 2, points.begin() + 6,
+            command.base.color);
+  if (!plainroot_render_command_list_v2_emit(runtime->staging, &command))
+    return luaL_error(lua, "unable to record Lua canvas polyline");
+  return 0;
+}
+
 bool valid_options(const plainroot_canvas_lua_options_v1* options) {
   return options != nullptr && options->struct_size >= sizeof(*options) &&
          (options->max_memory_bytes == 0 ||
@@ -610,6 +683,8 @@ void push_canvas(lua_State* lua) {
   lua_setfield(lua, -2, "line");
   lua_pushcfunction(lua, canvas_curve);
   lua_setfield(lua, -2, "curve");
+  lua_pushcfunction(lua, canvas_polyline);
+  lua_setfield(lua, -2, "polyline");
 }
 
 

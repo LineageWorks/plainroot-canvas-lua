@@ -122,7 +122,9 @@ plainroot_canvas_lua_view_load_v1(plainroot_canvas_lua_view *view,
  * The canvas table provides rectangles, circles, ellipses, lines, and cubic
  * Bezier curves. Shape fills and strokes accept solid colors or linear/radial
  * gradients with two to four color stops. Stroke width zero disables stroke.
- * Lines and curves take a solid color and optional thickness.
+ * Lines and curves take a solid color and optional thickness. `polyline`
+ * accepts colored points as {x, y, red, green, blue, alpha} tuples and a
+ * stroke width; the full path is emitted as one owned render command.
  * Script commands are staged and appended after script success. If the
  * destination list rejects an append, earlier appends may remain. */
 PLAINROOT_CANVAS_LUA_API plainroot_canvas_lua_result_v1
