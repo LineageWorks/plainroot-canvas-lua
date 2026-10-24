@@ -1,4 +1,5 @@
 #include <plainroot/canvas_lua/canvas.h>
+#include <plainroot/core/filesystem.hpp>
 #include <plainroot/render/commands.hpp>
 #include "lua_context.hpp"
 
@@ -13,7 +14,6 @@ extern "C" {
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
-#include <fstream>
 #include <limits>
 #include <memory>
 #include <new>
@@ -743,24 +743,20 @@ bool initialize_runtime(OwnedRuntime* owned,
   *static_cast<Runtime**>(lua_getextraspace(runtime.lua)) = &runtime;
   open_safe_environment(runtime.lua);
 
-  std::ifstream file(path, std::ios::binary | std::ios::ate);
-  if (!file) {
-    if (error != nullptr) *error = "unable to open Lua canvas view";
-    return false;
-  }
-  const std::streampos source_size = file.tellg();
-  if (source_size < 0 || static_cast<uintmax_t>(source_size) >
-                             std::min({runtime.memory_limit, kMaximumMemory,
-                                       kMaximumSource})) {
+  const size_t maximum_source = std::min(
+      {runtime.memory_limit, kMaximumMemory, kMaximumSource});
+  plainroot::core::filesystem::Buffer source_buffer;
+  const auto read_result = plainroot::core::filesystem::read_bytes(
+      path, source_buffer, {maximum_source});
+  if (read_result == PLAINROOT_CORE_FS_TOO_LARGE) {
     if (error != nullptr) *error = "Lua canvas view exceeds the source limit";
     return false;
   }
-  std::string source(static_cast<size_t>(source_size), '\0');
-  file.seekg(0, std::ios::beg);
-  if (!source.empty() && !file.read(source.data(), source.size())) {
-    if (error != nullptr) *error = "unable to read Lua canvas view";
+  if (read_result != PLAINROOT_CORE_FS_OK) {
+    if (error != nullptr) *error = "unable to open Lua canvas view";
     return false;
   }
+  const std::string source(source_buffer.text());
   if (luaL_loadbufferx(runtime.lua, source.data(), source.size(), path, "t") !=
       LUA_OK) {
     const char* message = lua_tostring(runtime.lua, -1);
