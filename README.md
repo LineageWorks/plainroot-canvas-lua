@@ -109,8 +109,13 @@ under share/plainroot-canvas-lua/examples.
 meson setup builddir --prefix=/usr/local \
   --pkg-config-path=/path/to/plainroot-render/build/meson-uninstalled:/path/to/plainroot-core/build/meson-uninstalled
 meson compile -C builddir
+meson test -C builddir --print-errorlogs
 meson install -C builddir
 ~~~
+
+The contract test exercises the public C API, both packaged examples,
+render-command ownership, malformed and rejected replacement scripts,
+context validation, and the source, memory, instruction, and command limits.
 
 Consumers use the installed plainroot-canvas-lua pkg-config module and
 the public C header at plainroot/canvas_lua/canvas.h.

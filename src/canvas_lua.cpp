@@ -262,7 +262,10 @@ bool emit_rectangle(Runtime* runtime, float x, float y, float width,
                     float height, const Paint& paint, float radius,
                     bool ellipse = false) {
   const auto* context = runtime->context;
-  if (++runtime->command_count > runtime->command_limit) return false;
+  if (++runtime->command_count > runtime->command_limit) {
+    runtime->error = "Lua canvas command limit exceeded";
+    return false;
+  }
   plainroot_render_command_v2 command{};
   command.struct_size = sizeof(command);
   command.base.struct_size = sizeof(command.base);
@@ -300,8 +303,11 @@ bool emit_rectangle(Runtime* runtime, float x, float y, float width,
                    paint.points[3]},
         .stops = std::span<const plainroot::render::GradientStop>(
             stops.data(), paint.stop_count)};
+    // make_gradient clears its output before copying the common fields. Keep
+    // the input independent because command.base aliases command's storage.
+    const plainroot_render_command_v1 common = command.base;
     if (!plainroot::render::make_gradient(
-            command.base,
+            common,
             ellipse ? plainroot::render::GradientShape::ellipse
                     : plainroot::render::GradientShape::rectangle,
             payload, &command, packed_stops))
@@ -556,8 +562,10 @@ int canvas_polyline(lua_State* lua) {
     return luaL_error(lua, "canvas.polyline point count must be in [2, 4096]");
   if (!finite(thickness) || thickness <= 0.0F)
     return luaL_error(lua, "canvas.polyline thickness must be positive and finite");
-  if (++runtime->command_count > runtime->command_limit)
-    return luaL_error(lua, "Lua canvas command limit exceeded");
+  if (++runtime->command_count > runtime->command_limit) {
+    runtime->error = "Lua canvas command limit exceeded";
+    return luaL_error(lua, "%s", runtime->error);
+  }
 
   std::vector<double> points;
   try {
@@ -618,6 +626,11 @@ int canvas_polyline(lua_State* lua) {
   common.y = area->y;
   common.width = area->width;
   common.height = area->height;
+  common.has_clip = 1;
+  common.clip_x = area->x;
+  common.clip_y = area->y;
+  common.clip_width = area->width;
+  common.clip_height = area->height;
   std::copy(points.begin() + 2, points.begin() + 6,
             common.color);
   std::vector<double> packed_points;
@@ -696,13 +709,17 @@ int canvas_rect(lua_State* lua) {
   if (stroke_width > 0.0F &&
       !emit_rectangle(runtime, values[0], values[1], values[2], values[3],
                       stroke, radius))
-    return luaL_error(lua, "unable to record Lua canvas rectangle stroke");
+    return luaL_error(lua, runtime->error == nullptr
+                               ? "unable to record Lua canvas rectangle stroke"
+                               : runtime->error);
   const float inset = std::min(stroke_width, 0.5F * std::min(values[2], values[3]));
   if (values[2] > inset * 2.0F && values[3] > inset * 2.0F &&
       !emit_rectangle(runtime, values[0] + inset, values[1] + inset,
                       values[2] - inset * 2.0F, values[3] - inset * 2.0F,
                       fill, std::max(0.0F, radius - inset)))
-    return luaL_error(lua, "unable to record Lua canvas rectangle");
+    return luaL_error(lua, runtime->error == nullptr
+                               ? "unable to record Lua canvas rectangle fill"
+                               : runtime->error);
   return 0;
 }
 

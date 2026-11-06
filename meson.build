@@ -36,6 +36,16 @@ install_data(
   'examples/digital-clock.lua',
   install_dir: get_option('datadir') / 'plainroot-canvas-lua' / 'examples')
 
+canvas_lua_contract_tests = executable(
+  'plainroot-canvas-lua-contract-tests',
+  'tests/contract_tests.cpp',
+  dependencies: [render_dep],
+  link_with: canvas_lua_library,
+  include_directories: include_directories('include'),
+  cpp_args: ['-DPLAINROOT_CANVAS_LUA_SOURCE_DIR="' + meson.current_source_dir() + '"'],
+)
+test('canvas-lua-contract', canvas_lua_contract_tests, timeout: 60)
+
 pkg = import('pkgconfig')
 pkg.generate(
   canvas_lua_library,
