@@ -94,10 +94,15 @@ compatibility aliases canvas, text_primary, text_secondary, accent, on_accent,
 focus, and danger. The primary and accent values match; on_primary and
 on_accent also match. Host-defined nested values are available under ctx.data.
 
-The library has no toolkit adapter yet. A consumer can host a view through
-plainroot-ui's custom-widget render callback and use plainroot-toolkit to
-request redraws. The planned adapter, frame-update, and hot-reload workflow is
-tracked in the PlainrootDE canvas Lua roadmap in plainroot-docs.
+The optional `plainroot-toolkit-lua-canvas` adapter connects a Canvas view to
+plainroot-ui's custom-widget render callback. It passes current widget bounds,
+theme, monotonic time, output scale, frame index, and caller-owned data without
+retaining the UI command list. It is a separate toolkit library and does not
+make `plainroot-toolkit` core depend on Lua or Canvas. The host remains
+responsible for source watching, debounce, data updates, and redraw requests.
+The adapter supports transactional source replacement and is paired with a
+standalone toolkit demo; see the Canvas Lua roadmap in plainroot-docs for the
+integration boundary and remaining work.
 
 The packaged examples include bars.lua, which reads ctx.data.bars, and
 digital-clock.lua, which uses the host's monotonic ctx.time. They are installed
