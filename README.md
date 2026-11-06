@@ -17,6 +17,8 @@ The canvas currently provides:
 - Polylines with per-vertex RGBA colors and a single stroke width. A polyline
   is emitted as one owned render command.
 - Circular arcs and convex filled polygons.
+- General paths with multiple contours, quadratic/cubic curves, nonzero or
+  even-odd fill, and independently requested fill and stroke.
 - Translation, opacity, and clipping through bounded, nestable layer scopes.
 
 The Lua call shapes are:
@@ -31,6 +33,8 @@ The Lua call shapes are:
 - arc(center_x, center_y, radius, start_turn, sweep_turn, color, thickness)
 - polygon(points, fill_color), where each point is {x, y} and the polygon
   must be convex
+- path(segments, options), where segments use `move`, `line`, `quadratic`,
+  `cubic`, or `close` records
 - push_layer(x, y, opacity, [clip]), followed by pop_layer(); clip is an
   optional {x, y, width, height} rectangle local to the render area
 
@@ -82,6 +86,20 @@ fixed while child drawing moves, defaults to the complete render area, and an
 optional clip must fit fully inside that area. Layer scopes may nest 16 deep;
 every successful render must balance each push_layer with pop_layer.
 
+Paths use logical coordinates local to the render area. Each segment is a Lua
+table with `type` set to `move`, `line`, `quadratic`, `cubic`, or `close`. Move
+and line records use `x` and `y`; quadratic records use `cx`, `cy`, `x`, and
+`y`; cubic records use `c1x`, `c1y`, `c2x`, `c2y`, `x`, and `y`. A path has
+2..128 segments, at least one drawable contour, and all supplied control and
+endpoint coordinates must fit the area. Fill closes open contours. Options may
+contain `fill` and/or `stroke` RGBA arrays; strokes require `stroke_width` in
+(0, 4096]. `fill_rule` is `nonzero` (default) or `evenodd`; `join` is `miter`
+(default), `bevel`, or `round`; `cap` is `butt` (default), `square`, or
+`round`; and `miter_limit` is 1..10 (default 4). Curve flattening, intersections,
+and output triangles have renderer-side bounds, so overly complex paths fail
+frame submission with a diagnostic instead of consuming unbounded work. See
+`examples/paths.lua` for a complete script.
+
 A script may declare bar_count = 0..1024 in its returned table to request
 spectrum bars from the host. Zero means it does not use spectrum data. The host
 remains responsible for supplying any requested data under ctx.data. The
@@ -119,9 +137,10 @@ The adapter supports transactional source replacement and is paired with a
 standalone toolkit demo; see the Canvas Lua roadmap in plainroot-docs for the
 integration boundary and remaining work.
 
-The packaged examples include bars.lua, which reads ctx.data.bars, and
-digital-clock.lua, which uses the host's monotonic ctx.time. They are installed
-under share/plainroot-canvas-lua/examples.
+The packaged examples include bars.lua, which reads ctx.data.bars,
+digital-clock.lua, which uses the host's monotonic ctx.time,
+layers-and-shapes.lua, and paths.lua. They are installed under
+share/plainroot-canvas-lua/examples.
 
 ## Build
 
@@ -133,7 +152,7 @@ meson test -C builddir --print-errorlogs
 meson install -C builddir
 ~~~
 
-The contract test exercises the public C API, both packaged examples,
+The contract test exercises the public C API, all packaged examples,
 render-command ownership, malformed and rejected replacement scripts,
 context validation, and the source, memory, instruction, and command limits.
 

@@ -2,6 +2,7 @@
 #include <plainroot/core/filesystem.hpp>
 #include <plainroot/render/commands.hpp>
 #include "lua_context.hpp"
+#include "path_lua.hpp"
 
 extern "C" {
 #include <lua.h>
@@ -786,6 +787,40 @@ int canvas_polygon(lua_State* lua) {
   return 0;
 }
 
+int canvas_path(lua_State* lua) {
+  auto* runtime = *static_cast<Runtime**>(lua_getextraspace(lua));
+  if (runtime->context == nullptr || runtime->staging == nullptr)
+    return luaL_error(lua, "canvas used outside a render call");
+  char error_message[256]{};
+  {
+    std::vector<plainroot::canvas_lua::LuaPathCommand> commands;
+    std::string error;
+    if (!plainroot::canvas_lua::parse_lua_path(
+            lua, runtime->context->area, &commands, &error)) {
+      std::snprintf(error_message, sizeof(error_message), "%s",
+          error.empty() ? "canvas.path contains invalid geometry"
+                        : error.c_str());
+    } else if (runtime->command_count > runtime->command_limit ||
+               commands.size() >
+                   runtime->command_limit - runtime->command_count) {
+      runtime->error = "Lua canvas command limit exceeded";
+      std::snprintf(error_message, sizeof(error_message), "%s",
+                    runtime->error);
+    } else {
+      for (const auto& command : commands) {
+        if (!emit_extended_command(runtime, command.command)) {
+          std::snprintf(error_message, sizeof(error_message), "%s",
+                        runtime->error);
+          break;
+        }
+      }
+    }
+  }
+  if (error_message[0] != '\0')
+    return luaL_error(lua, "%s", error_message);
+  return 0;
+}
+
 bool read_layer_clip(lua_State* lua, int index,
                      const plainroot_canvas_lua_area_v1& area, float clip[4]) {
   if (!lua_istable(lua, index))
@@ -946,7 +981,7 @@ int canvas_rect(lua_State* lua) {
 }
 
 void push_canvas(lua_State* lua) {
-  lua_createtable(lua, 0, 5);
+  lua_createtable(lua, 0, 11);
   lua_pushcfunction(lua, canvas_rect);
   lua_setfield(lua, -2, "rect");
   lua_pushcfunction(lua, canvas_circle);
@@ -963,6 +998,8 @@ void push_canvas(lua_State* lua) {
   lua_setfield(lua, -2, "arc");
   lua_pushcfunction(lua, canvas_polygon);
   lua_setfield(lua, -2, "polygon");
+  lua_pushcfunction(lua, canvas_path);
+  lua_setfield(lua, -2, "path");
   lua_pushcfunction(lua, canvas_push_layer);
   lua_setfield(lua, -2, "push_layer");
   lua_pushcfunction(lua, canvas_pop_layer);

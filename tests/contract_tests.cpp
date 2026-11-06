@@ -288,6 +288,26 @@ void test_packaged_examples(const TempDirectory &temp) {
   CHECK(saw_arc);
   CHECK(saw_polygon);
 
+  CHECK(load(view.get(), source_file("examples/paths.lua"), error,
+             sizeof(error)) == PLAINROOT_CANVAS_LUA_RESULT_OK);
+  auto path_commands = create_commands();
+  const auto path_result =
+      render(view.get(), context, path_commands.get(), error, sizeof(error));
+  if (path_result != PLAINROOT_CANVAS_LUA_RESULT_OK)
+    std::fprintf(stderr, "packaged paths example failed: %s\n", error);
+  CHECK(path_result == PLAINROOT_CANVAS_LUA_RESULT_OK);
+  bool saw_path_fill = false;
+  bool saw_path_stroke = false;
+  for (size_t index = 0;
+       index < plainroot_render_command_list_v2_count(path_commands.get());
+       ++index) {
+    const auto command = get_command(path_commands.get(), index);
+    saw_path_fill |= command.base.type == PLAINROOT_RENDER_COMMAND_PATH_FILL;
+    saw_path_stroke |= command.base.type == PLAINROOT_RENDER_COMMAND_PATH_STROKE;
+  }
+  CHECK(saw_path_fill);
+  CHECK(saw_path_stroke);
+
   (void)temp;
 }
 
@@ -514,6 +534,105 @@ end}
   CHECK(plainroot_render_command_list_v2_count(bounded_commands.get()) == 0);
 }
 
+void test_general_paths(const TempDirectory& temp) {
+  const auto script = temp.path / "paths.lua";
+  CHECK(write_script(script, R"lua(
+local red = {1, 0, 0, 1}
+local blue = {0, 0, 1, 1}
+return {api_version=1, render=function(ctx, canvas)
+  canvas.path({
+    {type="move", x=2, y=2},
+    {type="line", x=60, y=2},
+    {type="quadratic", cx=68, cy=14, x=60, y=28},
+    {type="cubic", c1x=44, c1y=44, c2x=14, c2y=38, x=2, y=28},
+    {type="close"},
+  }, {
+    fill=red,
+    stroke=blue,
+    stroke_width=2,
+    fill_rule="evenodd",
+    join="round",
+    cap="round",
+  })
+end}
+)lua"));
+  auto view = create_view();
+  char error[256]{};
+  CHECK(load(view.get(), script, error, sizeof(error)) ==
+        PLAINROOT_CANVAS_LUA_RESULT_OK);
+  auto commands = create_commands();
+  const auto context = make_context();
+  const auto result = render(view.get(), context, commands.get(), error,
+                             sizeof(error));
+  if (result != PLAINROOT_CANVAS_LUA_RESULT_OK)
+    std::fprintf(stderr, "path render failed: %s\n", error);
+  CHECK(result == PLAINROOT_CANVAS_LUA_RESULT_OK);
+  CHECK(plainroot_render_command_list_v2_count(commands.get()) == 2);
+  if (plainroot_render_command_list_v2_count(commands.get()) == 2) {
+    const auto fill = get_command(commands.get(), 0);
+    const auto stroke = get_command(commands.get(), 1);
+    CHECK(fill.base.type == PLAINROOT_RENDER_COMMAND_PATH_FILL);
+    CHECK(fill.base.bar_count == 5 && fill.base.spectrum_count == 35);
+    CHECK(fill.base.bar_channel == PLAINROOT_RENDER_PATH_FILL_EVEN_ODD);
+    CHECK(fill.base.x == context.area.x && fill.base.y == context.area.y);
+    CHECK(fill.base.spectrum[1] == 2.0);
+    CHECK(stroke.base.type == PLAINROOT_RENDER_COMMAND_PATH_STROKE);
+    CHECK(stroke.base.corner_radius == 2.0F);
+    CHECK(stroke.base.bar_channel == PLAINROOT_RENDER_PATH_JOIN_ROUND);
+    CHECK(stroke.base.bar_gap == PLAINROOT_RENDER_PATH_CAP_ROUND);
+    CHECK(stroke.uv[0] == 4.0F);
+    view.reset();
+    CHECK(get_command(commands.get(), 0).base.spectrum[1] == 2.0);
+  }
+
+  const auto invalid_script = temp.path / "invalid-path.lua";
+  CHECK(write_script(invalid_script, R"lua(
+return {api_version=1, render=function(ctx, canvas)
+  canvas.path({{type="move",x=1,y=1},{type="line",x=2,y=2}},
+              {fill={1,0,0,1}, fill_rule="not-a-rule"})
+end}
+)lua"));
+  auto invalid_view = create_view();
+  CHECK(load(invalid_view.get(), invalid_script, error, sizeof(error)) ==
+        PLAINROOT_CANVAS_LUA_RESULT_OK);
+  auto empty = create_commands();
+  CHECK(render(invalid_view.get(), make_context(), empty.get(), error,
+               sizeof(error)) == PLAINROOT_CANVAS_LUA_RESULT_SCRIPT_ERROR);
+  CHECK(plainroot_render_command_list_v2_count(empty.get()) == 0);
+
+  const auto metatable_script = temp.path / "path-metatable.lua";
+  CHECK(write_script(metatable_script, R"lua(
+return {api_version=1, render=function(ctx, canvas)
+  local segment = setmetatable({}, {
+    __index=function() error("path field lookup ran a metamethod") end,
+  })
+  canvas.path({segment, {type="line", x=2, y=2}},
+              {fill={1,0,0,1}})
+end}
+)lua"));
+  auto metatable_view = create_view();
+  CHECK(load(metatable_view.get(), metatable_script, error, sizeof(error)) ==
+        PLAINROOT_CANVAS_LUA_RESULT_OK);
+  auto metatable_commands = create_commands();
+  CHECK(render(metatable_view.get(), make_context(), metatable_commands.get(),
+               error, sizeof(error)) == PLAINROOT_CANVAS_LUA_RESULT_SCRIPT_ERROR);
+  CHECK(std::string_view(error).find("metamethod") == std::string_view::npos);
+  CHECK(plainroot_render_command_list_v2_count(metatable_commands.get()) == 0);
+
+  plainroot_canvas_lua_options_v1 one_command{};
+  CHECK(plainroot_canvas_lua_options_default_v1(&one_command) ==
+        PLAINROOT_CANVAS_LUA_RESULT_OK);
+  one_command.max_commands_per_call = 1;
+  auto limited_view = create_view(&one_command);
+  CHECK(load(limited_view.get(), script, error, sizeof(error)) ==
+        PLAINROOT_CANVAS_LUA_RESULT_OK);
+  auto limited_commands = create_commands();
+  CHECK(render(limited_view.get(), make_context(), limited_commands.get(),
+               error, sizeof(error)) ==
+        PLAINROOT_CANVAS_LUA_RESULT_LIMIT_EXCEEDED);
+  CHECK(plainroot_render_command_list_v2_count(limited_commands.get()) == 0);
+}
+
 void test_reload_transaction_and_limits(const TempDirectory &temp) {
   const auto first_script = temp.path / "first.lua";
   const auto replacement_script = temp.path / "replacement.lua";
@@ -625,6 +744,7 @@ int main() {
   test_packaged_examples(temp);
   test_drawing_surface_and_payload_lifetime(temp);
   test_phase4_existing_render_commands(temp);
+  test_general_paths(temp);
   test_reload_transaction_and_limits(temp);
   if (failures != 0) {
     std::fprintf(stderr, "%d canvas contract check(s) failed\n", failures);

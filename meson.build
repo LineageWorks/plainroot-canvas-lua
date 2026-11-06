@@ -1,7 +1,7 @@
 project(
   'plainroot-canvas-lua',
   'cpp',
-  version: '0.2.0',
+  version: '0.3.0',
   license: 'LGPL-3.0-or-later',
   license_files: ['LICENSE', 'COPYING'],
   meson_version: '>= 1.3.0',
@@ -13,12 +13,13 @@ project(
 )
 
 lua_dep = dependency('lua', version: ['>= 5.4', '< 5.5'])
-render_dep = dependency('plainroot-render', version: '>= 0.3.0')
+render_dep = dependency('plainroot-render', version: '>= 0.8.0')
 core_dep = dependency('plainroot-core', version: '>= 0.3.0')
 
 canvas_lua_library = library(
   'plainroot-canvas-lua',
   'src/canvas_lua.cpp',
+  'src/path_lua.cpp',
   'src/lua_context.cpp',
   dependencies: [lua_dep, render_dep, core_dep],
   include_directories: include_directories('include'),
@@ -35,6 +36,7 @@ install_data(
   'examples/bars.lua',
   'examples/digital-clock.lua',
   'examples/layers-and-shapes.lua',
+  'examples/paths.lua',
   install_dir: get_option('datadir') / 'plainroot-canvas-lua' / 'examples')
 
 canvas_lua_contract_tests = executable(
@@ -54,6 +56,6 @@ pkg.generate(
   description: 'Bounded Lua 2D canvas scripting for PlainrootDE',
   version: meson.project_version(),
   subdirs: '.',
-  requires: ['plainroot-render >= 0.3.0', 'plainroot-core >= 0.3.0'],
+  requires: ['plainroot-render >= 0.8.0', 'plainroot-core >= 0.3.0'],
   requires_private: ['lua >= 5.4', 'lua < 5.5'],
 )

@@ -120,8 +120,14 @@ plainroot_canvas_lua_view_load_v1(plainroot_canvas_lua_view *view,
 /* The script returns { api_version = 1, render = function(ctx, canvas) ... }.
  * Optional bar_count metadata requests 0..1024 spectrum bars from the host.
  * The canvas table provides rectangles, circles, ellipses, arcs, convex
- * polygons, lines, cubic Bezier curves, colored polylines, and bounded layer
- * scopes. Shape fills and strokes accept solid colors or linear/radial
+ * polygons, lines, cubic Bezier curves, colored polylines, general paths, and
+ * bounded layer scopes. `path(segments, options)` supports move, line,
+ * quadratic, cubic, and close segments with 2..128 records; coordinates are
+ * local to the render area and must fit its bounds. Options accept `fill`
+ * and/or `stroke` RGBA arrays, `stroke_width` in (0, 4096], `fill_rule` of
+ * `nonzero` or `evenodd`, `join` of `miter`, `bevel`, or `round`, `cap` of
+ * `butt`, `square`, or `round`, and `miter_limit` in [1, 10]. Fill closes
+ * open contours. Shape fills and strokes accept solid colors or linear/radial
  * gradients with two to four color stops. `arc` takes center x/y, radius,
  * start turn, sweep turn, solid color, and thickness. `polygon` takes 3..64
  * local {x, y} points and a solid fill; points must form a non-degenerate
