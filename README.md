@@ -19,7 +19,9 @@ The canvas currently provides:
 - Circular arcs and convex filled polygons.
 - General paths with multiple contours, quadratic/cubic curves, nonzero or
   even-odd fill, and independently requested fill and stroke.
+- Bounded affine transform scopes for translation, scaling, and rotation.
 - Translation, opacity, and clipping through bounded, nestable layer scopes.
+- Host-provided immutable text layouts and host-owned renderer image IDs.
 
 The Lua call shapes are:
 
@@ -37,6 +39,12 @@ The Lua call shapes are:
   `cubic`, or `close` records
 - push_layer(x, y, opacity, [clip]), followed by pop_layer(); clip is an
   optional {x, y, width, height} rectangle local to the render area
+- push_transform(a, b, c, d, tx, ty), push_translation(x, y),
+  push_scale(x, y), or push_rotation(radians), followed by pop_transform()
+- text(name, x, baseline_y, color), using a named host-provided text layout
+- image(name, x, y, width, height, [tint], [u0, v0, u1, v1]), using a named
+  host-owned image resource; tint is an RGBA array and UV coordinates are
+  normalized
 
 When a rectangle has a stroke but no corner radius, pass the stroke and width
 directly after the fill.
@@ -100,6 +108,28 @@ and output triangles have renderer-side bounds, so overly complex paths fail
 frame submission with a diagnostic instead of consuming unbounded work. See
 `examples/paths.lua` for a complete script.
 
+Transform matrices map `x' = a*x + c*y + tx` and
+`y' = b*x + d*y + ty`. They compose as parent multiplied by local transform.
+Positive rotation angles move clockwise because the canvas Y axis points down.
+The layer and transform functions share one balanced nesting limit of 16 and
+must be popped in last-in, first-out order. Transform scopes affect drawable
+geometry; clipping remains in target coordinates. Layer translation keeps its
+existing target-space behavior. Transform components and composed matrices are
+bounded; invalid or unbalanced scopes reject the render call. See
+`examples/transforms.lua` for a complete script.
+
+Hosts may provide up to 256 named text layouts and 256 named images per render
+context. Resource names are 1–64 ASCII letters, digits, underscores, periods,
+or hyphens; names must be unique within their resource type. Scripts can check
+whether a name is present through `ctx.text_layouts.name` and
+`ctx.images.name`. `canvas.text` positions an immutable pre-shaped layout by
+its baseline and applies the supplied RGBA tint. Render command lists retain a
+text layout after the host callback returns. Image IDs are borrowed from the
+host renderer: the host must keep each image alive until submitted frames no
+longer reference it. Canvas Lua does not load files, discover fonts, shape
+text, or own renderer resources. The host is responsible for file decoding,
+text shaping, image upload, and resource destruction.
+
 A script may declare bar_count = 0..1024 in its returned table to request
 spectrum bars from the host. Zero means it does not use spectrum data. The host
 remains responsible for supplying any requested data under ctx.data. The
@@ -132,14 +162,15 @@ plainroot-ui's custom-widget render callback. It passes current widget bounds,
 theme, monotonic time, output scale, frame index, and caller-owned data without
 retaining the UI command list. It is a separate toolkit library and does not
 make `plainroot-toolkit` core depend on Lua or Canvas. The host remains
-responsible for source watching, debounce, data updates, and redraw requests.
-The adapter supports transactional source replacement and is paired with a
-standalone toolkit demo; see the Canvas Lua roadmap in plainroot-docs for the
-integration boundary and remaining work.
+responsible for source watching, debounce, data updates, resource creation and
+destruction, and redraw requests. Its optional frame-provider tail supplies
+named immutable text layouts and renderer-owned image IDs. The standalone
+toolkit demo draws both from Lua; see the Canvas Lua roadmap in plainroot-docs
+for the integration boundary and remaining live visualizer acceptance.
 
 The packaged examples include bars.lua, which reads ctx.data.bars,
 digital-clock.lua, which uses the host's monotonic ctx.time,
-layers-and-shapes.lua, and paths.lua. They are installed under
+layers-and-shapes.lua, paths.lua, and transforms.lua. They are installed under
 share/plainroot-canvas-lua/examples.
 
 ## Build

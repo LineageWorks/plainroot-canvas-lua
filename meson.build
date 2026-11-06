@@ -37,6 +37,7 @@ install_data(
   'examples/digital-clock.lua',
   'examples/layers-and-shapes.lua',
   'examples/paths.lua',
+  'examples/transforms.lua',
   install_dir: get_option('datadir') / 'plainroot-canvas-lua' / 'examples')
 
 canvas_lua_contract_tests = executable(

@@ -1,4 +1,5 @@
 #include <plainroot/canvas_lua/canvas.h>
+#include <plainroot/render/text.h>
 
 #include <array>
 #include <cmath>
@@ -6,6 +7,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -42,6 +44,22 @@ struct CommandListDeleter {
 };
 using CommandList =
     std::unique_ptr<plainroot_render_command_list_v2, CommandListDeleter>;
+
+struct TextContextDeleter {
+  void operator()(plainroot_render_text_context *value) const {
+    plainroot_render_text_context_destroy(value);
+  }
+};
+using TextContext =
+    std::unique_ptr<plainroot_render_text_context, TextContextDeleter>;
+
+struct TextLayoutDeleter {
+  void operator()(plainroot_render_text_layout *value) const {
+    plainroot_render_text_layout_destroy(value);
+  }
+};
+using TextLayout =
+    std::unique_ptr<plainroot_render_text_layout, TextLayoutDeleter>;
 
 struct TempDirectory {
   std::filesystem::path path;
@@ -85,6 +103,39 @@ View create_view(const plainroot_canvas_lua_options_v1 *options = nullptr) {
 
 CommandList create_commands() {
   return CommandList(plainroot_render_command_list_v2_create());
+}
+
+std::vector<char> load_test_font() {
+  std::array<std::string, 3> paths{
+      std::getenv("PLAINROOT_RENDER_TEST_FONT") == nullptr
+          ? ""
+          : std::getenv("PLAINROOT_RENDER_TEST_FONT"),
+      "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+      "/usr/share/fonts/TTF/DejaVuSans.ttf"};
+  for (const auto &path : paths) {
+    if (path.empty())
+      continue;
+    std::ifstream input(path, std::ios::binary);
+    if (!input)
+      continue;
+    std::vector<char> bytes{std::istreambuf_iterator<char>(input),
+                            std::istreambuf_iterator<char>()};
+    if (!bytes.empty())
+      return bytes;
+  }
+  return {};
+}
+
+TextLayout create_test_layout(plainroot_render_text_context *context) {
+  constexpr char text[] = "Canvas";
+  plainroot_render_text_layout_options_v1 options{};
+  options.struct_size = sizeof(options);
+  options.utf8 = text;
+  options.utf8_length = sizeof(text) - 1;
+  options.font_size = 16.0F;
+  options.direction = PLAINROOT_RENDER_TEXT_LTR;
+  options.language = "en";
+  return TextLayout(plainroot_render_text_layout_create_v1(context, &options));
 }
 
 plainroot_canvas_lua_context_v1 make_context(float width = 160.0F,
@@ -307,6 +358,29 @@ void test_packaged_examples(const TempDirectory &temp) {
   }
   CHECK(saw_path_fill);
   CHECK(saw_path_stroke);
+
+  CHECK(load(view.get(), source_file("examples/transforms.lua"), error,
+             sizeof(error)) == PLAINROOT_CANVAS_LUA_RESULT_OK);
+  auto transform_commands = create_commands();
+  const auto transform_result = render(view.get(), context,
+                                       transform_commands.get(), error,
+                                       sizeof(error));
+  if (transform_result != PLAINROOT_CANVAS_LUA_RESULT_OK)
+    std::fprintf(stderr, "packaged transforms example failed: %s\n", error);
+  CHECK(transform_result == PLAINROOT_CANVAS_LUA_RESULT_OK);
+  bool saw_transform_push = false;
+  bool saw_transform_pop = false;
+  for (size_t index = 0;
+       index < plainroot_render_command_list_v2_count(transform_commands.get());
+       ++index) {
+    const auto command = get_command(transform_commands.get(), index);
+    saw_transform_push |=
+        command.base.type == PLAINROOT_RENDER_COMMAND_PUSH_TRANSFORM;
+    saw_transform_pop |=
+        command.base.type == PLAINROOT_RENDER_COMMAND_POP_TRANSFORM;
+  }
+  CHECK(saw_transform_push);
+  CHECK(saw_transform_pop);
 
   (void)temp;
 }
@@ -579,7 +653,8 @@ end}
     CHECK(stroke.base.type == PLAINROOT_RENDER_COMMAND_PATH_STROKE);
     CHECK(stroke.base.corner_radius == 2.0F);
     CHECK(stroke.base.bar_channel == PLAINROOT_RENDER_PATH_JOIN_ROUND);
-    CHECK(stroke.base.bar_gap == PLAINROOT_RENDER_PATH_CAP_ROUND);
+    CHECK(stroke.base.bar_gap ==
+          static_cast<float>(PLAINROOT_RENDER_PATH_CAP_ROUND));
     CHECK(stroke.uv[0] == 4.0F);
     view.reset();
     CHECK(get_command(commands.get(), 0).base.spectrum[1] == 2.0);
@@ -631,6 +706,237 @@ end}
                error, sizeof(error)) ==
         PLAINROOT_CANVAS_LUA_RESULT_LIMIT_EXCEEDED);
   CHECK(plainroot_render_command_list_v2_count(limited_commands.get()) == 0);
+}
+
+void test_host_text_and_image_resources(const TempDirectory &temp) {
+  const auto font_bytes = load_test_font();
+  CHECK(!font_bytes.empty());
+  if (font_bytes.empty())
+    return;
+  plainroot_render_text_context_options_v1 text_options{};
+  text_options.struct_size = sizeof(text_options);
+  text_options.font_data = font_bytes.data();
+  text_options.font_data_size = font_bytes.size();
+  TextContext text_context(
+      plainroot_render_text_context_create_v1(&text_options));
+  CHECK(text_context != nullptr);
+  if (text_context == nullptr)
+    return;
+  auto layout = create_test_layout(text_context.get());
+  CHECK(layout != nullptr);
+  if (layout == nullptr)
+    return;
+
+  const auto script = temp.path / "host-resources.lua";
+  CHECK(write_script(script, R"lua(
+return {api_version=1, render=function(ctx, c)
+  assert(ctx.text_layouts.title)
+  assert(ctx.images.logo)
+  c.text("title", 5, 18, {1, 0.5, 0.25, 1})
+  c.image("logo", 40, 10, 12, 9)
+  c.image("logo", 60, 10, 12, 9, {0.5, 1, 0.75, 1},
+          0.25, 0.25, 0.75, 0.75)
+  c.image("logo", 80, 10, 12, 9, 0, 0, 0.5, 0.5)
+end}
+)lua"));
+  auto view = create_view();
+  char error[256]{};
+  CHECK(load(view.get(), script, error, sizeof(error)) ==
+        PLAINROOT_CANVAS_LUA_RESULT_OK);
+
+  static constexpr char title_name[] = "title";
+  static constexpr char logo_name[] = "logo";
+  plainroot_canvas_lua_text_layout_resource_v1 text_resource{
+      sizeof(plainroot_canvas_lua_text_layout_resource_v1), title_name,
+      sizeof(title_name) - 1, layout.get()};
+  plainroot_canvas_lua_image_resource_v1 image_resource{
+      sizeof(plainroot_canvas_lua_image_resource_v1), logo_name,
+      sizeof(logo_name) - 1, 91};
+  auto context = make_context();
+  context.struct_size = offsetof(plainroot_canvas_lua_context_v1, image_count) +
+                        sizeof(context.image_count);
+  context.text_layouts = &text_resource;
+  context.text_layout_count = 1;
+  context.images = &image_resource;
+  context.image_count = 1;
+  auto commands = create_commands();
+  const auto resource_result =
+      render(view.get(), context, commands.get(), error, sizeof(error));
+  if (resource_result != PLAINROOT_CANVAS_LUA_RESULT_OK)
+    std::fprintf(stderr, "host resource render failed (%u): %s\n",
+                 static_cast<unsigned>(resource_result), error);
+  CHECK(resource_result == PLAINROOT_CANVAS_LUA_RESULT_OK);
+  CHECK(plainroot_render_command_list_v2_count(commands.get()) == 4);
+  CHECK(plainroot_render_command_list_v2_validate(commands.get()) != 0);
+  if (plainroot_render_command_list_v2_count(commands.get()) == 4) {
+    const auto text = get_command(commands.get(), 0);
+    CHECK(text.base.type == PLAINROOT_RENDER_COMMAND_TEXT_LAYOUT);
+    CHECK(text.base.x == context.area.x + 5.0F);
+    CHECK(text.base.y == context.area.y + 18.0F);
+    CHECK(text.base.color[0] == 1.0F && text.base.color[1] == 0.5F);
+    CHECK(text.layout == layout.get());
+    CHECK(text.base.has_clip == 1 && text.base.clip_x == context.area.x);
+
+    const auto full_image = get_command(commands.get(), 1);
+    CHECK(full_image.base.type == PLAINROOT_RENDER_COMMAND_IMAGE);
+    CHECK(full_image.image_id == image_resource.image_id);
+    CHECK(full_image.base.x == context.area.x + 40.0F);
+    CHECK(full_image.base.y == context.area.y + 10.0F);
+    CHECK(full_image.base.width == 12.0F && full_image.base.height == 9.0F);
+    CHECK(full_image.base.color[0] == 1.0F &&
+          full_image.base.color[3] == 1.0F);
+    CHECK(full_image.uv[0] == 0.0F && full_image.uv[1] == 0.0F &&
+          full_image.uv[2] == 1.0F && full_image.uv[3] == 1.0F);
+    CHECK(full_image.base.has_clip == 1 &&
+          full_image.base.clip_width == context.area.width);
+
+    const auto tinted_crop = get_command(commands.get(), 2);
+    CHECK(tinted_crop.image_id == image_resource.image_id);
+    CHECK(tinted_crop.base.color[0] == 0.5F &&
+          tinted_crop.base.color[1] == 1.0F);
+    CHECK(tinted_crop.uv[0] == 0.25F && tinted_crop.uv[1] == 0.25F &&
+          tinted_crop.uv[2] == 0.75F && tinted_crop.uv[3] == 0.75F);
+    const auto crop_only = get_command(commands.get(), 3);
+    CHECK(crop_only.base.color[0] == 1.0F &&
+          crop_only.base.color[3] == 1.0F);
+    CHECK(crop_only.uv[0] == 0.0F && crop_only.uv[1] == 0.0F &&
+          crop_only.uv[2] == 0.5F && crop_only.uv[3] == 0.5F);
+
+    // The returned list retains immutable layouts beyond the provider-owned
+    // reference's lifetime.
+    layout.reset();
+    plainroot_render_text_metrics_v1 metrics{};
+    metrics.struct_size = sizeof(metrics);
+    CHECK(plainroot_render_text_layout_metrics_v1(text.layout, &metrics) != 0);
+    CHECK(metrics.advance_x > 0.0F);
+  }
+
+  const auto invalid_resource_script = temp.path / "unknown-resource.lua";
+  CHECK(write_script(invalid_resource_script, R"lua(
+return {api_version=1, render=function(ctx, c)
+  c.image("missing", 0, 0, 4, 4)
+end}
+)lua"));
+  CHECK(load(view.get(), invalid_resource_script, error, sizeof(error)) ==
+        PLAINROOT_CANVAS_LUA_RESULT_OK);
+  auto empty = create_commands();
+  CHECK(render(view.get(), context, empty.get(), error, sizeof(error)) ==
+        PLAINROOT_CANVAS_LUA_RESULT_SCRIPT_ERROR);
+  CHECK(plainroot_render_command_list_v2_count(empty.get()) == 0);
+
+  // The original v1 prefix remains valid and exposes empty resource maps.
+  CHECK(write_script(invalid_resource_script, R"lua(
+return {api_version=1, render=function(ctx, c)
+  assert(next(ctx.text_layouts) == nil)
+  assert(next(ctx.images) == nil)
+  c.rect(1, 2, 3, 4, {1, 0, 0, 1})
+end}
+)lua"));
+  CHECK(load(view.get(), invalid_resource_script, error, sizeof(error)) ==
+        PLAINROOT_CANVAS_LUA_RESULT_OK);
+  context.struct_size = PLAINROOT_CANVAS_LUA_CONTEXT_V1_BASE_SIZE;
+  empty = create_commands();
+  CHECK(render(view.get(), context, empty.get(), error, sizeof(error)) ==
+        PLAINROOT_CANVAS_LUA_RESULT_OK);
+  CHECK(plainroot_render_command_list_v2_count(empty.get()) == 1);
+
+  context.struct_size = sizeof(context);
+  image_resource.name = "bad/name";
+  empty = create_commands();
+  CHECK(render(view.get(), context, empty.get(), error, sizeof(error)) ==
+        PLAINROOT_CANVAS_LUA_RESULT_INVALID_ARGUMENT);
+  image_resource.name = logo_name;
+  image_resource.image_id = 0;
+  CHECK(render(view.get(), context, empty.get(), error, sizeof(error)) ==
+        PLAINROOT_CANVAS_LUA_RESULT_INVALID_ARGUMENT);
+}
+
+void test_transform_scopes(const TempDirectory& temp) {
+  const auto script = temp.path / "transforms.lua";
+  CHECK(write_script(script, R"lua(
+return {api_version=1, render=function(ctx, c)
+  c.push_translation(12, 8)
+  c.push_scale(2, 3)
+  c.rect(1, 2, 10, 12, {1, 0, 0, 1})
+  c.pop_transform()
+  c.push_rotation(math.pi / 2)
+  c.rect(20, 30, 8, 6, {0, 1, 0, 1})
+  c.pop_transform()
+  c.pop_transform()
+end}
+)lua"));
+  auto view = create_view();
+  char error[256]{};
+  CHECK(load(view.get(), script, error, sizeof(error)) ==
+        PLAINROOT_CANVAS_LUA_RESULT_OK);
+  auto commands = create_commands();
+  const auto context = make_context();
+  const auto result = render(view.get(), context, commands.get(), error,
+                             sizeof(error));
+  if (result != PLAINROOT_CANVAS_LUA_RESULT_OK)
+    std::fprintf(stderr, "transform render failed: %s\n", error);
+  CHECK(result == PLAINROOT_CANVAS_LUA_RESULT_OK);
+  CHECK(plainroot_render_command_list_v2_count(commands.get()) == 8);
+  if (plainroot_render_command_list_v2_count(commands.get()) == 8) {
+    const auto translation = get_command(commands.get(), 0);
+    const auto scale = get_command(commands.get(), 1);
+    const auto first_shape = get_command(commands.get(), 2);
+    const auto pop_scale = get_command(commands.get(), 3);
+    const auto rotation = get_command(commands.get(), 4);
+    const auto second_shape = get_command(commands.get(), 5);
+    const auto pop_rotation = get_command(commands.get(), 6);
+    const auto pop_translation = get_command(commands.get(), 7);
+    CHECK(translation.base.type == PLAINROOT_RENDER_COMMAND_PUSH_TRANSFORM);
+    CHECK(translation.base.x == 12.0F && translation.base.y == 8.0F);
+    CHECK(scale.base.type == PLAINROOT_RENDER_COMMAND_PUSH_TRANSFORM);
+    CHECK(scale.uv[0] == 2.0F && scale.uv[3] == 3.0F);
+    CHECK(first_shape.base.type == PLAINROOT_RENDER_COMMAND_RECTANGLE);
+    CHECK(first_shape.base.x == context.area.x + 1.0F);
+    CHECK(first_shape.base.y == context.area.y + 2.0F);
+    CHECK(pop_scale.base.type == PLAINROOT_RENDER_COMMAND_POP_TRANSFORM);
+    CHECK(rotation.base.type == PLAINROOT_RENDER_COMMAND_PUSH_TRANSFORM);
+    CHECK(std::abs(rotation.uv[0]) < 1.0e-6F);
+    CHECK(std::abs(rotation.uv[1] - 1.0F) < 1.0e-6F);
+    CHECK(std::abs(rotation.uv[2] + 1.0F) < 1.0e-6F);
+    CHECK(std::abs(rotation.uv[3]) < 1.0e-6F);
+    CHECK(second_shape.base.type == PLAINROOT_RENDER_COMMAND_RECTANGLE);
+    CHECK(pop_rotation.base.type == PLAINROOT_RENDER_COMMAND_POP_TRANSFORM);
+    CHECK(pop_translation.base.type == PLAINROOT_RENDER_COMMAND_POP_TRANSFORM);
+  }
+
+  const auto expect_failure = [&](const char* name, const char* source) {
+    const auto invalid_script = temp.path / name;
+    CHECK(write_script(invalid_script, source));
+    auto invalid_view = create_view();
+    CHECK(load(invalid_view.get(), invalid_script, error, sizeof(error)) ==
+          PLAINROOT_CANVAS_LUA_RESULT_OK);
+    auto empty = create_commands();
+    const auto invalid_result = render(invalid_view.get(), make_context(),
+                                       empty.get(), error, sizeof(error));
+    CHECK(invalid_result == PLAINROOT_CANVAS_LUA_RESULT_SCRIPT_ERROR);
+    CHECK(plainroot_render_command_list_v2_count(empty.get()) == 0);
+  };
+  expect_failure("transform-unbalanced.lua", R"lua(
+return {api_version=1, render=function(ctx,c) c.push_scale(2,2) end}
+)lua");
+  expect_failure("transform-kind-mismatch.lua", R"lua(
+return {api_version=1, render=function(ctx,c)
+  c.push_transform(1,0,0,1,0,0)
+  c.push_layer(0,0,1)
+  c.pop_transform()
+end}
+)lua");
+  expect_failure("transform-overflow.lua", R"lua(
+return {api_version=1, render=function(ctx,c)
+  c.push_scale(1024,1)
+  c.push_scale(1024,1)
+end}
+)lua");
+  expect_failure("transform-depth.lua", R"lua(
+return {api_version=1, render=function(ctx,c)
+  for i=1,17 do c.push_translation(0,0) end
+end}
+)lua");
 }
 
 void test_reload_transaction_and_limits(const TempDirectory &temp) {
@@ -745,6 +1051,8 @@ int main() {
   test_drawing_surface_and_payload_lifetime(temp);
   test_phase4_existing_render_commands(temp);
   test_general_paths(temp);
+  test_host_text_and_image_resources(temp);
+  test_transform_scopes(temp);
   test_reload_transaction_and_limits(temp);
   if (failures != 0) {
     std::fprintf(stderr, "%d canvas contract check(s) failed\n", failures);

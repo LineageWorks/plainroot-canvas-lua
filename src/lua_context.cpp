@@ -14,6 +14,42 @@ constexpr std::array<const char*, PLAINROOT_CANVAS_LUA_THEME_COLOR_COUNT>
                 "text_secondary", "accent", "on_accent", "focus", "danger"};
 bool finite(float value) { return std::isfinite(value); }
 
+bool valid_resource_name(const char* name, uint32_t length) {
+  if (name == nullptr || length == 0 ||
+      length > PLAINROOT_CANVAS_LUA_MAX_RESOURCE_NAME_LENGTH)
+    return false;
+  for (uint32_t index = 0; index < length; ++index) {
+    const unsigned char character =
+        static_cast<unsigned char>(name[index]);
+    if (!((character >= 'a' && character <= 'z') ||
+          (character >= 'A' && character <= 'Z') ||
+          (character >= '0' && character <= '9') || character == '_' ||
+          character == '-' || character == '.'))
+      return false;
+  }
+  return true;
+}
+
+template <typename Resource>
+bool unique_resource_names(const Resource* resources, uint32_t count) {
+  if (count > PLAINROOT_CANVAS_LUA_MAX_HOST_RESOURCES ||
+      (count != 0 && resources == nullptr))
+    return false;
+  for (uint32_t index = 0; index < count; ++index) {
+    if (resources[index].struct_size < sizeof(Resource) ||
+        !valid_resource_name(resources[index].name,
+                             resources[index].name_length))
+      return false;
+    for (uint32_t earlier = 0; earlier < index; ++earlier)
+      if (resources[earlier].name_length == resources[index].name_length &&
+          std::equal(resources[earlier].name,
+                     resources[earlier].name + resources[index].name_length,
+                     resources[index].name))
+        return false;
+  }
+  return true;
+}
+
 bool valid_value(const plainroot_canvas_lua_value_v1* value, uint32_t depth,
                  uint32_t* nodes) {
   if (value == nullptr || value->struct_size < sizeof(*value) ||
@@ -109,7 +145,7 @@ void push_theme(lua_State* lua, const plainroot_canvas_lua_theme_v1& theme) {
 }  // namespace
 
 void push_context(lua_State* lua, const plainroot_canvas_lua_context_v1& context) {
-  lua_createtable(lua, 0, 7);
+  lua_createtable(lua, 0, 9);
   lua_createtable(lua, 0, 5);
   lua_pushnumber(lua, context.area.width); lua_setfield(lua, -2, "width");
   lua_pushnumber(lua, context.area.height); lua_setfield(lua, -2, "height");
@@ -130,11 +166,38 @@ void push_context(lua_State* lua, const plainroot_canvas_lua_context_v1& context
     lua_setfield(lua, -2, std::string(value.name, value.name_length).c_str());
   }
   lua_setfield(lua, -2, "data");
+  const auto push_resources = [lua](const auto* resources, uint32_t count,
+                                    const char* field) {
+    lua_createtable(lua, 0, static_cast<int>(count));
+    for (uint32_t index = 0; index < count; ++index) {
+      lua_pushboolean(lua, 1);
+      lua_setfield(lua, -2,
+                   std::string(resources[index].name,
+                               resources[index].name_length).c_str());
+    }
+    lua_setfield(lua, -2, field);
+  };
+  if (context.struct_size >=
+      PLAINROOT_CANVAS_LUA_CONTEXT_V1_TEXT_LAYOUTS_SIZE)
+    push_resources(context.text_layouts, context.text_layout_count,
+                   "text_layouts");
+  else
+    push_resources(
+        static_cast<const plainroot_canvas_lua_text_layout_resource_v1*>(
+            nullptr),
+        0, "text_layouts");
+  if (context.struct_size >= PLAINROOT_CANVAS_LUA_CONTEXT_V1_IMAGES_SIZE)
+    push_resources(context.images, context.image_count, "images");
+  else
+    push_resources(
+        static_cast<const plainroot_canvas_lua_image_resource_v1*>(nullptr),
+        0, "images");
 }
 
 
 bool valid_context(const plainroot_canvas_lua_context_v1* context) {
-  if (context == nullptr || context->struct_size < sizeof(*context) ||
+  if (context == nullptr ||
+      context->struct_size < PLAINROOT_CANVAS_LUA_CONTEXT_V1_BASE_SIZE ||
       context->area.struct_size < sizeof(context->area) ||
       context->theme.struct_size < sizeof(context->theme) ||
       !finite(context->area.x) || !finite(context->area.y) ||
@@ -159,6 +222,20 @@ bool valid_context(const plainroot_canvas_lua_context_v1* context) {
         context->data[index].name_length == 0 ||
         !valid_value(&context->data[index], 0, &nodes))
       return false;
+  if (context->struct_size >=
+      PLAINROOT_CANVAS_LUA_CONTEXT_V1_TEXT_LAYOUTS_SIZE) {
+    if (!unique_resource_names(context->text_layouts,
+                               context->text_layout_count))
+      return false;
+    for (uint32_t index = 0; index < context->text_layout_count; ++index)
+      if (context->text_layouts[index].layout == nullptr) return false;
+  }
+  if (context->struct_size >= PLAINROOT_CANVAS_LUA_CONTEXT_V1_IMAGES_SIZE) {
+    if (!unique_resource_names(context->images, context->image_count))
+      return false;
+    for (uint32_t index = 0; index < context->image_count; ++index)
+      if (context->images[index].image_id == 0) return false;
+  }
   return true;
 }
 

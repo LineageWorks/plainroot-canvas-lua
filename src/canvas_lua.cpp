@@ -31,6 +31,14 @@ constexpr size_t kMaximumMemory = 64U * 1024U * 1024U;
 constexpr size_t kMaximumSource = 1024U * 1024U;
 constexpr uint64_t kMaximumInstructions = 10'000'000;
 constexpr uint32_t kMaximumCommands = 65'536;
+constexpr uint32_t kMaximumScopeDepth = PLAINROOT_RENDER_MAX_SCOPE_DEPTH_V2;
+
+enum class ScopeKind : std::uint8_t { layer, transform };
+
+struct TransformScope {
+  ScopeKind kind = ScopeKind::layer;
+  plainroot::render::AffineTransform previous_transform{};
+};
 
 struct Runtime {
   size_t memory_limit = kDefaultMemory;
@@ -39,7 +47,9 @@ struct Runtime {
   uint64_t instruction_count = 0;
   uint32_t command_limit = kDefaultCommands;
   uint32_t command_count = 0;
-  uint32_t layer_depth = 0;
+  uint32_t scope_depth = 0;
+  std::array<TransformScope, kMaximumScopeDepth> scope_stack{};
+  plainroot::render::AffineTransform current_transform{};
   const char* error = nullptr;
   const plainroot_canvas_lua_context_v1* context = nullptr;
   plainroot_render_command_list_v2* staging = nullptr;
@@ -130,6 +140,38 @@ void open_safe_environment(lua_State* lua) {
 }
 
 bool finite(float value) { return std::isfinite(value); }
+
+bool compose_transform(const plainroot::render::AffineTransform& parent,
+                       const plainroot::render::AffineTransform& local,
+                       plainroot::render::AffineTransform* output) {
+  if (output == nullptr) return false;
+  const double a = static_cast<double>(parent.a) * local.a +
+                   static_cast<double>(parent.c) * local.b;
+  const double b = static_cast<double>(parent.b) * local.a +
+                   static_cast<double>(parent.d) * local.b;
+  const double c = static_cast<double>(parent.a) * local.c +
+                   static_cast<double>(parent.c) * local.d;
+  const double d = static_cast<double>(parent.b) * local.c +
+                   static_cast<double>(parent.d) * local.d;
+  const double tx = static_cast<double>(parent.a) * local.tx +
+                    static_cast<double>(parent.c) * local.ty + parent.tx;
+  const double ty = static_cast<double>(parent.b) * local.tx +
+                    static_cast<double>(parent.d) * local.ty + parent.ty;
+  const auto component_valid = [](double value, double maximum) {
+    return std::isfinite(value) && std::abs(value) <= maximum;
+  };
+  if (!component_valid(a, PLAINROOT_RENDER_MAX_COMPOSED_TRANSFORM_COMPONENT_V2) ||
+      !component_valid(b, PLAINROOT_RENDER_MAX_COMPOSED_TRANSFORM_COMPONENT_V2) ||
+      !component_valid(c, PLAINROOT_RENDER_MAX_COMPOSED_TRANSFORM_COMPONENT_V2) ||
+      !component_valid(d, PLAINROOT_RENDER_MAX_COMPOSED_TRANSFORM_COMPONENT_V2) ||
+      !component_valid(tx, PLAINROOT_RENDER_MAX_COMPOSED_TRANSFORM_TRANSLATION_V2) ||
+      !component_valid(ty, PLAINROOT_RENDER_MAX_COMPOSED_TRANSFORM_TRANSLATION_V2))
+    return false;
+  *output = {static_cast<float>(a), static_cast<float>(b),
+             static_cast<float>(c), static_cast<float>(d),
+             static_cast<float>(tx), static_cast<float>(ty)};
+  return true;
+}
 
 bool read_color(lua_State* lua, int index, float color[4]) {
   if (!lua_istable(lua, index)) return false;
@@ -662,6 +704,159 @@ bool emit_extended_command(Runtime* runtime,
   return true;
 }
 
+template <typename Resource>
+const Resource* find_named_resource(const Resource* resources, uint32_t count,
+                                    std::string_view name) {
+  for (uint32_t index = 0; index < count; ++index) {
+    const auto& resource = resources[index];
+    if (resource.name_length == name.size() &&
+        std::string_view(resource.name, resource.name_length) == name)
+      return &resource;
+  }
+  return nullptr;
+}
+
+bool read_resource_name(lua_State* lua, int index, std::string_view* name) {
+  if (name == nullptr || lua_type(lua, index) != LUA_TSTRING) return false;
+  size_t length = 0;
+  const char* value = lua_tolstring(lua, index, &length);
+  if (value == nullptr || length == 0 ||
+      length > PLAINROOT_CANVAS_LUA_MAX_RESOURCE_NAME_LENGTH)
+    return false;
+  *name = std::string_view(value, length);
+  return true;
+}
+
+bool read_uv_rectangle(lua_State* lua, int first, float uv[4]) {
+  for (int index = 0; index < 4; ++index) {
+    if (!lua_isnumber(lua, first + index)) return false;
+    uv[index] = static_cast<float>(lua_tonumber(lua, first + index));
+    if (!finite(uv[index]) || uv[index] < 0.0F || uv[index] > 1.0F)
+      return false;
+  }
+  return uv[2] > uv[0] && uv[3] > uv[1];
+}
+
+int canvas_text(lua_State* lua) {
+  auto* runtime = *static_cast<Runtime**>(lua_getextraspace(lua));
+  const auto* context = runtime->context;
+  if (context == nullptr || runtime->staging == nullptr)
+    return luaL_error(lua, "canvas used outside a render call");
+  if (lua_gettop(lua) != 4)
+    return luaL_error(lua,
+                      "canvas.text expects layout name, x, baseline y, and color");
+  std::string_view name;
+  if (!read_resource_name(lua, 1, &name))
+    return luaL_error(lua, "canvas.text layout name is invalid");
+  if (context->struct_size <
+      PLAINROOT_CANVAS_LUA_CONTEXT_V1_TEXT_LAYOUTS_SIZE)
+    return luaL_error(lua, "canvas.text has no host layout resources");
+  const auto* layout = find_named_resource(context->text_layouts,
+                                           context->text_layout_count, name);
+  if (layout == nullptr || layout->layout == nullptr)
+    return luaL_error(lua, "canvas.text references an unknown layout");
+  float position[2]{};
+  for (int index = 0; index < 2; ++index) {
+    if (!lua_isnumber(lua, index + 2))
+      return luaL_error(lua, "canvas.text position must be numeric");
+    position[index] = static_cast<float>(lua_tonumber(lua, index + 2));
+    if (!finite(position[index]))
+      return luaL_error(lua, "canvas.text position must be finite");
+  }
+  float color[4]{};
+  if (!read_color(lua, 4, color))
+    return luaL_error(lua, "canvas.text color must be an RGBA array in [0, 1]");
+
+  plainroot_render_command_v2 command{};
+  command.struct_size = sizeof(command);
+  command.base.struct_size = sizeof(command.base);
+  command.base.type = PLAINROOT_RENDER_COMMAND_TEXT_LAYOUT;
+  command.base.x = context->area.x + position[0];
+  command.base.y = context->area.y + position[1];
+  command.base.has_clip = 1;
+  command.base.clip_x = context->area.x;
+  command.base.clip_y = context->area.y;
+  command.base.clip_width = context->area.width;
+  command.base.clip_height = context->area.height;
+  std::copy(color, color + 4, command.base.color);
+  command.layout = const_cast<plainroot_render_text_layout*>(layout->layout);
+  if (!finite(command.base.x) || !finite(command.base.y) ||
+      !emit_extended_command(runtime, command))
+    return luaL_error(lua, "%s", runtime->error == nullptr
+                                     ? "canvas.text exceeds render limits"
+                                     : runtime->error);
+  return 0;
+}
+
+int canvas_image(lua_State* lua) {
+  auto* runtime = *static_cast<Runtime**>(lua_getextraspace(lua));
+  const auto* context = runtime->context;
+  if (context == nullptr || runtime->staging == nullptr)
+    return luaL_error(lua, "canvas used outside a render call");
+  const int argument_count = lua_gettop(lua);
+  if (argument_count != 5 && argument_count != 6 && argument_count != 9 &&
+      argument_count != 10)
+    return luaL_error(lua, "canvas.image expects name, x, y, width, height, "
+                           "and optional tint and UV bounds");
+  std::string_view name;
+  if (!read_resource_name(lua, 1, &name))
+    return luaL_error(lua, "canvas.image resource name is invalid");
+  if (context->struct_size < PLAINROOT_CANVAS_LUA_CONTEXT_V1_IMAGES_SIZE)
+    return luaL_error(lua, "canvas.image has no host image resources");
+  const auto* image = find_named_resource(context->images,
+                                          context->image_count, name);
+  if (image == nullptr || image->image_id == 0)
+    return luaL_error(lua, "canvas.image references an unknown image");
+
+  float geometry[4]{};
+  for (int index = 0; index < 4; ++index) {
+    if (!lua_isnumber(lua, index + 2))
+      return luaL_error(lua, "canvas.image geometry must be numeric");
+    geometry[index] = static_cast<float>(lua_tonumber(lua, index + 2));
+    if (!finite(geometry[index]))
+      return luaL_error(lua, "canvas.image geometry must be finite");
+  }
+  if (geometry[2] <= 0.0F || geometry[3] <= 0.0F ||
+      !finite(geometry[0] + geometry[2]) ||
+      !finite(geometry[1] + geometry[3]))
+    return luaL_error(lua, "canvas.image size must be positive and finite");
+
+  float tint[4]{1.0F, 1.0F, 1.0F, 1.0F};
+  float uv[4]{0.0F, 0.0F, 1.0F, 1.0F};
+  if ((argument_count == 6 || argument_count == 10) &&
+      !read_color(lua, 6, tint))
+    return luaL_error(lua, "canvas.image tint must be an RGBA array in [0, 1]");
+  if ((argument_count == 9 && !read_uv_rectangle(lua, 6, uv)) ||
+      (argument_count == 10 && !read_uv_rectangle(lua, 7, uv)))
+    return luaL_error(lua, "canvas.image UV bounds must be an increasing "
+                           "normalized rectangle");
+
+  plainroot_render_command_v2 command{};
+  command.struct_size = sizeof(command);
+  command.base.struct_size = sizeof(command.base);
+  command.base.type = PLAINROOT_RENDER_COMMAND_IMAGE;
+  command.base.x = context->area.x + geometry[0];
+  command.base.y = context->area.y + geometry[1];
+  command.base.width = geometry[2];
+  command.base.height = geometry[3];
+  command.base.has_clip = 1;
+  command.base.clip_x = context->area.x;
+  command.base.clip_y = context->area.y;
+  command.base.clip_width = context->area.width;
+  command.base.clip_height = context->area.height;
+  std::copy(tint, tint + 4, command.base.color);
+  command.image_id = image->image_id;
+  std::copy(uv, uv + 4, command.uv);
+  if (!finite(command.base.x) || !finite(command.base.y) ||
+      !finite(command.base.x + command.base.width) ||
+      !finite(command.base.y + command.base.height) ||
+      !emit_extended_command(runtime, command))
+    return luaL_error(lua, "%s", runtime->error == nullptr
+                                     ? "canvas.image exceeds render limits"
+                                     : runtime->error);
+  return 0;
+}
+
 int canvas_arc(lua_State* lua) {
   auto* runtime = *static_cast<Runtime**>(lua_getextraspace(lua));
   const auto* context = runtime->context;
@@ -840,6 +1035,113 @@ bool read_layer_clip(lua_State* lua, int index,
          clip[1] + clip[3] <= area.height;
 }
 
+int emit_transform_push(lua_State* lua,
+                        const plainroot::render::AffineTransform& local,
+                        const char* function_name) {
+  auto* runtime = *static_cast<Runtime**>(lua_getextraspace(lua));
+  if (runtime->context == nullptr || runtime->staging == nullptr)
+    return luaL_error(lua, "canvas used outside a render call");
+  if (runtime->scope_depth >= kMaximumScopeDepth)
+    return luaL_error(lua, "canvas scope nesting limit exceeded");
+  const auto within = [](float value, float maximum) {
+    return finite(value) && std::abs(value) <= maximum;
+  };
+  if (!within(local.a, PLAINROOT_RENDER_MAX_TRANSFORM_COMPONENT_V2) ||
+      !within(local.b, PLAINROOT_RENDER_MAX_TRANSFORM_COMPONENT_V2) ||
+      !within(local.c, PLAINROOT_RENDER_MAX_TRANSFORM_COMPONENT_V2) ||
+      !within(local.d, PLAINROOT_RENDER_MAX_TRANSFORM_COMPONENT_V2) ||
+      !within(local.tx, PLAINROOT_RENDER_MAX_TRANSFORM_TRANSLATION_V2) ||
+      !within(local.ty, PLAINROOT_RENDER_MAX_TRANSFORM_TRANSLATION_V2))
+    return luaL_error(lua, "%s values exceed the finite transform limits",
+                      function_name);
+  plainroot::render::AffineTransform composed{};
+  if (!compose_transform(runtime->current_transform, local, &composed))
+    return luaL_error(lua, "%s composition exceeds the transform limits",
+                      function_name);
+
+  plainroot_render_command_v1 common{};
+  common.struct_size = sizeof(common);
+  const auto command = plainroot::render::make_push_transform(common, local);
+  if (!emit_extended_command(runtime, command))
+    return luaL_error(lua, "%s", runtime->error);
+  runtime->scope_stack[runtime->scope_depth++] = {
+      ScopeKind::transform, runtime->current_transform};
+  runtime->current_transform = composed;
+  return 0;
+}
+
+int canvas_push_transform(lua_State* lua) {
+  if (lua_gettop(lua) != 6)
+    return luaL_error(lua,
+                      "canvas.push_transform expects a, b, c, d, tx, and ty");
+  for (int index = 1; index <= 6; ++index)
+    if (!lua_isnumber(lua, index))
+      return luaL_error(lua,
+                        "canvas.push_transform expects six numeric values");
+  return emit_transform_push(
+      lua, {static_cast<float>(lua_tonumber(lua, 1)),
+            static_cast<float>(lua_tonumber(lua, 2)),
+            static_cast<float>(lua_tonumber(lua, 3)),
+            static_cast<float>(lua_tonumber(lua, 4)),
+            static_cast<float>(lua_tonumber(lua, 5)),
+            static_cast<float>(lua_tonumber(lua, 6))},
+      "canvas.push_transform");
+}
+
+int canvas_push_translation(lua_State* lua) {
+  if (lua_gettop(lua) != 2 || !lua_isnumber(lua, 1) ||
+      !lua_isnumber(lua, 2))
+    return luaL_error(lua, "canvas.push_translation expects x and y");
+  return emit_transform_push(
+      lua, {1.0F, 0.0F, 0.0F, 1.0F,
+            static_cast<float>(lua_tonumber(lua, 1)),
+            static_cast<float>(lua_tonumber(lua, 2))},
+      "canvas.push_translation");
+}
+
+int canvas_push_scale(lua_State* lua) {
+  if (lua_gettop(lua) != 2 || !lua_isnumber(lua, 1) ||
+      !lua_isnumber(lua, 2))
+    return luaL_error(lua, "canvas.push_scale expects x and y scale factors");
+  return emit_transform_push(
+      lua, {static_cast<float>(lua_tonumber(lua, 1)), 0.0F, 0.0F,
+            static_cast<float>(lua_tonumber(lua, 2)), 0.0F, 0.0F},
+      "canvas.push_scale");
+}
+
+int canvas_push_rotation(lua_State* lua) {
+  if (lua_gettop(lua) != 1 || !lua_isnumber(lua, 1))
+    return luaL_error(lua, "canvas.push_rotation expects a radians angle");
+  const double angle = lua_tonumber(lua, 1);
+  if (!std::isfinite(angle))
+    return luaL_error(lua, "canvas.push_rotation angle must be finite");
+  const float cosine = static_cast<float>(std::cos(angle));
+  const float sine = static_cast<float>(std::sin(angle));
+  return emit_transform_push(lua, {cosine, sine, -sine, cosine, 0.0F, 0.0F},
+                             "canvas.push_rotation");
+}
+
+int canvas_pop_transform(lua_State* lua) {
+  auto* runtime = *static_cast<Runtime**>(lua_getextraspace(lua));
+  if (runtime->context == nullptr || runtime->staging == nullptr)
+    return luaL_error(lua, "canvas used outside a render call");
+  if (lua_gettop(lua) != 0)
+    return luaL_error(lua, "canvas.pop_transform takes no arguments");
+  if (runtime->scope_depth == 0 ||
+      runtime->scope_stack[runtime->scope_depth - 1].kind !=
+          ScopeKind::transform)
+    return luaL_error(lua,
+                      "canvas.pop_transform has no matching top transform scope");
+  plainroot_render_command_v1 common{};
+  common.struct_size = sizeof(common);
+  const auto command = plainroot::render::make_pop_transform(common);
+  if (!emit_extended_command(runtime, command))
+    return luaL_error(lua, "%s", runtime->error);
+  runtime->current_transform =
+      runtime->scope_stack[--runtime->scope_depth].previous_transform;
+  return 0;
+}
+
 int canvas_push_layer(lua_State* lua) {
   auto* runtime = *static_cast<Runtime**>(lua_getextraspace(lua));
   const auto* context = runtime->context;
@@ -858,8 +1160,8 @@ int canvas_push_layer(lua_State* lua) {
     return luaL_error(
         lua,
         "canvas.push_layer translation must be finite and opacity in [0, 1]");
-  if (runtime->layer_depth >= 16)
-    return luaL_error(lua, "canvas layer nesting limit exceeded");
+  if (runtime->scope_depth >= kMaximumScopeDepth)
+    return luaL_error(lua, "canvas scope nesting limit exceeded");
 
   float clip[4] = {0.0F, 0.0F, context->area.width, context->area.height};
   if (count == 4 && !read_layer_clip(lua, 4, context->area, clip))
@@ -882,7 +1184,8 @@ int canvas_push_layer(lua_State* lua) {
     return luaL_error(lua, "canvas.push_layer values exceed render limits");
   if (!emit_extended_command(runtime, command))
     return luaL_error(lua, "%s", runtime->error);
-  ++runtime->layer_depth;
+  runtime->scope_stack[runtime->scope_depth++] = {
+      ScopeKind::layer, runtime->current_transform};
   return 0;
 }
 
@@ -892,15 +1195,17 @@ int canvas_pop_layer(lua_State* lua) {
     return luaL_error(lua, "canvas used outside a render call");
   if (lua_gettop(lua) != 0)
     return luaL_error(lua, "canvas.pop_layer takes no arguments");
-  if (runtime->layer_depth == 0)
-    return luaL_error(lua, "canvas.pop_layer has no matching push_layer");
+  if (runtime->scope_depth == 0 ||
+      runtime->scope_stack[runtime->scope_depth - 1].kind != ScopeKind::layer)
+    return luaL_error(lua,
+                      "canvas.pop_layer has no matching top layer scope");
   plainroot_render_command_v2 command{};
   command.struct_size = sizeof(command);
   command.base.struct_size = sizeof(command.base);
   command.base.type = PLAINROOT_RENDER_COMMAND_POP_LAYER;
   if (!emit_extended_command(runtime, command))
     return luaL_error(lua, "%s", runtime->error);
-  --runtime->layer_depth;
+  --runtime->scope_depth;
   return 0;
 }
 
@@ -981,7 +1286,7 @@ int canvas_rect(lua_State* lua) {
 }
 
 void push_canvas(lua_State* lua) {
-  lua_createtable(lua, 0, 11);
+  lua_createtable(lua, 0, 17);
   lua_pushcfunction(lua, canvas_rect);
   lua_setfield(lua, -2, "rect");
   lua_pushcfunction(lua, canvas_circle);
@@ -1000,10 +1305,24 @@ void push_canvas(lua_State* lua) {
   lua_setfield(lua, -2, "polygon");
   lua_pushcfunction(lua, canvas_path);
   lua_setfield(lua, -2, "path");
+  lua_pushcfunction(lua, canvas_text);
+  lua_setfield(lua, -2, "text");
+  lua_pushcfunction(lua, canvas_image);
+  lua_setfield(lua, -2, "image");
   lua_pushcfunction(lua, canvas_push_layer);
   lua_setfield(lua, -2, "push_layer");
   lua_pushcfunction(lua, canvas_pop_layer);
   lua_setfield(lua, -2, "pop_layer");
+  lua_pushcfunction(lua, canvas_push_transform);
+  lua_setfield(lua, -2, "push_transform");
+  lua_pushcfunction(lua, canvas_push_translation);
+  lua_setfield(lua, -2, "push_translation");
+  lua_pushcfunction(lua, canvas_push_scale);
+  lua_setfield(lua, -2, "push_scale");
+  lua_pushcfunction(lua, canvas_push_rotation);
+  lua_setfield(lua, -2, "push_rotation");
+  lua_pushcfunction(lua, canvas_pop_transform);
+  lua_setfield(lua, -2, "pop_transform");
 }
 
 
@@ -1211,7 +1530,8 @@ extern "C" plainroot_canvas_lua_result_v1 plainroot_canvas_lua_view_render_v1(
     runtime.context = context;
     runtime.staging = staging;
     runtime.command_count = 0;
-    runtime.layer_depth = 0;
+    runtime.scope_depth = 0;
+    runtime.current_transform = {};
     runtime.instruction_count = 0;
     lua_rawgeti(runtime.lua, LUA_REGISTRYINDEX, runtime.render_ref);
     plainroot::canvas_lua::push_context(runtime.lua, *context);
@@ -1219,8 +1539,9 @@ extern "C" plainroot_canvas_lua_result_v1 plainroot_canvas_lua_view_render_v1(
     lua_sethook(runtime.lua, instruction_hook, LUA_MASKCOUNT, 1000);
     const int call_result = lua_pcall(runtime.lua, 2, 0, 0);
     lua_sethook(runtime.lua, nullptr, 0, 0);
-    const bool unbalanced_layers = runtime.layer_depth != 0;
-    runtime.layer_depth = 0;
+    const bool unbalanced_scopes = runtime.scope_depth != 0;
+    runtime.scope_depth = 0;
+    runtime.current_transform = {};
     runtime.context = nullptr;
     runtime.staging = nullptr;
     if (call_result != LUA_OK ||
@@ -1240,10 +1561,10 @@ extern "C" plainroot_canvas_lua_result_v1 plainroot_canvas_lua_view_render_v1(
                  ? PLAINROOT_CANVAS_LUA_RESULT_LIMIT_EXCEEDED
                  : PLAINROOT_CANVAS_LUA_RESULT_SCRIPT_ERROR;
     }
-    if (unbalanced_layers ||
+    if (unbalanced_scopes ||
         !plainroot_render_command_list_v2_validate(staging)) {
       set_error(error_buffer, error_buffer_size,
-                "canvas layer scopes must be balanced and within renderer limits");
+                "canvas layer and transform scopes must be balanced and within renderer limits");
       return PLAINROOT_CANVAS_LUA_RESULT_SCRIPT_ERROR;
     }
     if (!copy_commands(staging, commands)) {
