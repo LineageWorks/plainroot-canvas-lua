@@ -16,6 +16,8 @@ The canvas currently provides:
   thickness.
 - Polylines with per-vertex RGBA colors and a single stroke width. A polyline
   is emitted as one owned render command.
+- Circular arcs and convex filled polygons.
+- Translation, opacity, and clipping through bounded, nestable layer scopes.
 
 The Lua call shapes are:
 
@@ -26,6 +28,11 @@ The Lua call shapes are:
 - curve(x0, y0, x1, y1, x2, y2, x3, y3, color, [thickness])
 - polyline(points, stroke_width), where each point is
   {x, y, red, green, blue, alpha}
+- arc(center_x, center_y, radius, start_turn, sweep_turn, color, thickness)
+- polygon(points, fill_color), where each point is {x, y} and the polygon
+  must be convex
+- push_layer(x, y, opacity, [clip]), followed by pop_layer(); clip is an
+  optional {x, y, width, height} rectangle local to the render area
 
 When a rectangle has a stroke but no corner radius, pass the stroke and width
 directly after the fill.
@@ -66,6 +73,14 @@ Gradient points are normalized to the shape bounds: (0, 0) is top-left and
 gradients use a center and radius point. Gradient stops are position/color
 pairs in nondecreasing order. Rectangle corner radius is optional and precedes
 stroke arguments. See the installed examples for complete scripts.
+
+Arc turns start at the rightmost point and increase clockwise: 0.25 is bottom,
+0.5 is left, and 0.75 is top. The sweep is from zero to one full turn. Polygon
+vertices are local to the render area and must define a non-degenerate convex
+shape with 3..64 points. Layer translations use logical units. Their clip stays
+fixed while child drawing moves, defaults to the complete render area, and an
+optional clip must fit fully inside that area. Layer scopes may nest 16 deep;
+every successful render must balance each push_layer with pop_layer.
 
 A script may declare bar_count = 0..1024 in its returned table to request
 spectrum bars from the host. Zero means it does not use spectrum data. The host

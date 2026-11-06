@@ -119,12 +119,18 @@ plainroot_canvas_lua_view_load_v1(plainroot_canvas_lua_view *view,
                                 char *error_buffer, size_t error_buffer_size);
 /* The script returns { api_version = 1, render = function(ctx, canvas) ... }.
  * Optional bar_count metadata requests 0..1024 spectrum bars from the host.
- * The canvas table provides rectangles, circles, ellipses, lines, and cubic
- * Bezier curves. Shape fills and strokes accept solid colors or linear/radial
- * gradients with two to four color stops. Stroke width zero disables stroke.
- * Lines and curves take a solid color and optional thickness. `polyline`
- * accepts colored points as {x, y, red, green, blue, alpha} tuples and a
- * stroke width; the full path is emitted as one owned render command.
+ * The canvas table provides rectangles, circles, ellipses, arcs, convex
+ * polygons, lines, cubic Bezier curves, colored polylines, and bounded layer
+ * scopes. Shape fills and strokes accept solid colors or linear/radial
+ * gradients with two to four color stops. `arc` takes center x/y, radius,
+ * start turn, sweep turn, solid color, and thickness. `polygon` takes 3..64
+ * local {x, y} points and a solid fill; points must form a non-degenerate
+ * convex polygon inside the render area. `push_layer` takes translation x/y,
+ * opacity, and an optional local clip rectangle; clips default to the full
+ * render area and must be fully contained by it. Layer scopes must be balanced
+ * and may nest at most 16 levels. `polyline` accepts colored points as
+ * {x, y, red, green, blue, alpha} tuples and a stroke width; the full path is
+ * emitted as one owned render command.
  * Script commands are staged and appended after script success. If the
  * destination list rejects an append, earlier appends may remain. */
 PLAINROOT_CANVAS_LUA_API plainroot_canvas_lua_result_v1

@@ -38,6 +38,7 @@ struct Runtime {
   uint64_t instruction_count = 0;
   uint32_t command_limit = kDefaultCommands;
   uint32_t command_count = 0;
+  uint32_t layer_depth = 0;
   const char* error = nullptr;
   const plainroot_canvas_lua_context_v1* context = nullptr;
   plainroot_render_command_list_v2* staging = nullptr;
@@ -647,6 +648,227 @@ int canvas_polyline(lua_State* lua) {
   return 0;
 }
 
+bool emit_extended_command(Runtime* runtime,
+                           const plainroot_render_command_v2& command) {
+  if (++runtime->command_count > runtime->command_limit) {
+    runtime->error = "Lua canvas command limit exceeded";
+    return false;
+  }
+  if (!plainroot_render_command_list_v2_emit(runtime->staging, &command)) {
+    runtime->error = "unable to record Lua canvas render command";
+    return false;
+  }
+  return true;
+}
+
+int canvas_arc(lua_State* lua) {
+  auto* runtime = *static_cast<Runtime**>(lua_getextraspace(lua));
+  const auto* context = runtime->context;
+  if (context == nullptr || runtime->staging == nullptr)
+    return luaL_error(lua, "canvas used outside a render call");
+  if (lua_gettop(lua) != 7)
+    return luaL_error(lua, "canvas.arc expects center x, center y, radius, "
+                           "start turn, sweep turn, color, and thickness");
+  float values[5]{};
+  for (int index = 0; index < 5; ++index) {
+    if (!lua_isnumber(lua, index + 1))
+      return luaL_error(lua, "canvas.arc geometry must be numeric");
+    values[index] = static_cast<float>(lua_tonumber(lua, index + 1));
+    if (!finite(values[index]))
+      return luaL_error(lua, "canvas.arc geometry must be finite");
+  }
+  float color[4]{};
+  if (!read_color(lua, 6, color))
+    return luaL_error(lua, "canvas.arc color must be an RGBA array in [0, 1]");
+  if (!lua_isnumber(lua, 7))
+    return luaL_error(lua, "canvas.arc thickness must be numeric");
+  const float thickness = static_cast<float>(lua_tonumber(lua, 7));
+  if (values[2] <= 0.0F || values[3] < 0.0F || values[3] >= 1.0F ||
+      values[4] < 0.0F || values[4] > 1.0F || !finite(thickness) ||
+      thickness <= 0.0F || thickness > values[2])
+    return luaL_error(
+        lua, "canvas.arc radius, turns, or thickness are out of range");
+
+  plainroot_render_command_v1 common{};
+  common.struct_size = sizeof(common);
+  common.type = PLAINROOT_RENDER_COMMAND_ARC;
+  common.x = context->area.x + values[0] - values[2];
+  common.y = context->area.y + values[1] - values[2];
+  common.width = values[2] * 2.0F;
+  common.height = values[2] * 2.0F;
+  common.corner_radius = thickness;
+  common.has_clip = 1;
+  common.clip_x = context->area.x;
+  common.clip_y = context->area.y;
+  common.clip_width = context->area.width;
+  common.clip_height = context->area.height;
+  std::copy(color, color + 4, common.color);
+  const auto command =
+      plainroot::render::make_arc(common, {.start_turn = values[3],
+                                           .sweep_turn = values[4],
+                                           .stroke_width = thickness});
+  if (!plainroot_render_command_v2_validate(&command))
+    return luaL_error(lua, "canvas.arc geometry exceeds render limits");
+  if (!emit_extended_command(runtime, command))
+    return luaL_error(lua, "%s", runtime->error);
+  return 0;
+}
+
+int canvas_polygon(lua_State* lua) {
+  auto* runtime = *static_cast<Runtime**>(lua_getextraspace(lua));
+  const auto* context = runtime->context;
+  if (context == nullptr || runtime->staging == nullptr)
+    return luaL_error(lua, "canvas used outside a render call");
+  if (lua_gettop(lua) != 2 || !lua_istable(lua, 1))
+    return luaL_error(lua, "canvas.polygon expects points and a fill color");
+  const int points_index = lua_absindex(lua, 1);
+  const size_t point_count = lua_rawlen(lua, points_index);
+  if (point_count < 3 || point_count > 64)
+    return luaL_error(lua, "canvas.polygon point count must be in [3, 64]");
+  float color[4]{};
+  if (!read_color(lua, 2, color))
+    return luaL_error(lua,
+                      "canvas.polygon fill must be an RGBA array in [0, 1]");
+
+  std::array<double, 128> points{};
+  for (size_t index = 0; index < point_count; ++index) {
+    lua_rawgeti(lua, points_index, static_cast<lua_Integer>(index + 1));
+    if (!lua_istable(lua, -1) || lua_rawlen(lua, -1) != 2) {
+      lua_pop(lua, 1);
+      return luaL_error(lua, "each polygon point must contain x and y");
+    }
+    const int point_index = lua_absindex(lua, -1);
+    float coordinates[2]{};
+    for (int axis = 0; axis < 2; ++axis) {
+      lua_rawgeti(lua, point_index, axis + 1);
+      if (!lua_isnumber(lua, -1)) {
+        lua_pop(lua, 2);
+        return luaL_error(lua, "polygon coordinates must be numeric");
+      }
+      coordinates[axis] = static_cast<float>(lua_tonumber(lua, -1));
+      lua_pop(lua, 1);
+      const float extent =
+          axis == 0 ? context->area.width : context->area.height;
+      if (!finite(coordinates[axis]) || coordinates[axis] < 0.0F ||
+          coordinates[axis] > extent) {
+        lua_pop(lua, 1);
+        return luaL_error(
+            lua, "polygon coordinates must fit inside the render area");
+      }
+    }
+    points[index * 2] = context->area.x + coordinates[0];
+    points[index * 2 + 1] = context->area.y + coordinates[1];
+    lua_pop(lua, 1);
+  }
+
+  plainroot_render_command_v2 command{};
+  command.struct_size = sizeof(command);
+  command.base.struct_size = sizeof(command.base);
+  command.base.type = PLAINROOT_RENDER_COMMAND_CONVEX_POLYGON;
+  command.base.x = context->area.x;
+  command.base.y = context->area.y;
+  command.base.width = context->area.width;
+  command.base.height = context->area.height;
+  std::copy(color, color + 4, command.base.color);
+  command.base.has_clip = 1;
+  command.base.clip_x = context->area.x;
+  command.base.clip_y = context->area.y;
+  command.base.clip_width = context->area.width;
+  command.base.clip_height = context->area.height;
+  command.base.bar_count = static_cast<uint32_t>(point_count);
+  command.base.spectrum = points.data();
+  command.base.spectrum_count = static_cast<uint32_t>(point_count * 2);
+  if (!plainroot_render_command_v2_validate(&command))
+    return luaL_error(
+        lua, "canvas.polygon points must form a non-degenerate convex polygon");
+  if (!emit_extended_command(runtime, command))
+    return luaL_error(lua, "%s", runtime->error);
+  return 0;
+}
+
+bool read_layer_clip(lua_State* lua, int index,
+                     const plainroot_canvas_lua_area_v1& area, float clip[4]) {
+  if (!lua_istable(lua, index))
+    return false;
+  index = lua_absindex(lua, index);
+  const char* fields[] = {"x", "y", "width", "height"};
+  for (int field = 0; field < 4; ++field) {
+    lua_getfield(lua, index, fields[field]);
+    const bool numeric = lua_isnumber(lua, -1);
+    clip[field] = numeric ? static_cast<float>(lua_tonumber(lua, -1)) : 0.0F;
+    lua_pop(lua, 1);
+    if (!numeric || !finite(clip[field]))
+      return false;
+  }
+  return clip[0] >= 0.0F && clip[1] >= 0.0F && clip[2] > 0.0F &&
+         clip[3] > 0.0F && clip[0] + clip[2] <= area.width &&
+         clip[1] + clip[3] <= area.height;
+}
+
+int canvas_push_layer(lua_State* lua) {
+  auto* runtime = *static_cast<Runtime**>(lua_getextraspace(lua));
+  const auto* context = runtime->context;
+  const int count = lua_gettop(lua);
+  if (context == nullptr || runtime->staging == nullptr)
+    return luaL_error(lua, "canvas used outside a render call");
+  if ((count != 3 && count != 4) || !lua_isnumber(lua, 1) ||
+      !lua_isnumber(lua, 2) || !lua_isnumber(lua, 3))
+    return luaL_error(
+        lua, "canvas.push_layer expects x, y, opacity, and optional clip");
+  const float x = static_cast<float>(lua_tonumber(lua, 1));
+  const float y = static_cast<float>(lua_tonumber(lua, 2));
+  const float opacity = static_cast<float>(lua_tonumber(lua, 3));
+  if (!finite(x) || !finite(y) || !finite(opacity) || opacity < 0.0F ||
+      opacity > 1.0F)
+    return luaL_error(
+        lua,
+        "canvas.push_layer translation must be finite and opacity in [0, 1]");
+  if (runtime->layer_depth >= 16)
+    return luaL_error(lua, "canvas layer nesting limit exceeded");
+
+  float clip[4] = {0.0F, 0.0F, context->area.width, context->area.height};
+  if (count == 4 && !read_layer_clip(lua, 4, context->area, clip))
+    return luaL_error(lua,
+                      "canvas.push_layer clip must fit inside the render area");
+
+  plainroot_render_command_v2 command{};
+  command.struct_size = sizeof(command);
+  command.base.struct_size = sizeof(command.base);
+  command.base.type = PLAINROOT_RENDER_COMMAND_PUSH_LAYER;
+  command.base.x = x;
+  command.base.y = y;
+  command.base.color[3] = opacity;
+  command.base.has_clip = 1;
+  command.base.clip_x = context->area.x + clip[0];
+  command.base.clip_y = context->area.y + clip[1];
+  command.base.clip_width = clip[2];
+  command.base.clip_height = clip[3];
+  if (!plainroot_render_command_v2_validate(&command))
+    return luaL_error(lua, "canvas.push_layer values exceed render limits");
+  if (!emit_extended_command(runtime, command))
+    return luaL_error(lua, "%s", runtime->error);
+  ++runtime->layer_depth;
+  return 0;
+}
+
+int canvas_pop_layer(lua_State* lua) {
+  auto* runtime = *static_cast<Runtime**>(lua_getextraspace(lua));
+  if (runtime->context == nullptr || runtime->staging == nullptr)
+    return luaL_error(lua, "canvas used outside a render call");
+  if (lua_gettop(lua) != 0)
+    return luaL_error(lua, "canvas.pop_layer takes no arguments");
+  if (runtime->layer_depth == 0)
+    return luaL_error(lua, "canvas.pop_layer has no matching push_layer");
+  plainroot_render_command_v2 command{};
+  command.struct_size = sizeof(command);
+  command.base.struct_size = sizeof(command.base);
+  command.base.type = PLAINROOT_RENDER_COMMAND_POP_LAYER;
+  if (!emit_extended_command(runtime, command))
+    return luaL_error(lua, "%s", runtime->error);
+  --runtime->layer_depth;
+  return 0;
+}
+
 bool valid_options(const plainroot_canvas_lua_options_v1* options) {
   return options != nullptr && options->struct_size >= sizeof(*options) &&
          (options->max_memory_bytes == 0 ||
@@ -737,6 +959,14 @@ void push_canvas(lua_State* lua) {
   lua_setfield(lua, -2, "curve");
   lua_pushcfunction(lua, canvas_polyline);
   lua_setfield(lua, -2, "polyline");
+  lua_pushcfunction(lua, canvas_arc);
+  lua_setfield(lua, -2, "arc");
+  lua_pushcfunction(lua, canvas_polygon);
+  lua_setfield(lua, -2, "polygon");
+  lua_pushcfunction(lua, canvas_push_layer);
+  lua_setfield(lua, -2, "push_layer");
+  lua_pushcfunction(lua, canvas_pop_layer);
+  lua_setfield(lua, -2, "pop_layer");
 }
 
 
@@ -944,6 +1174,7 @@ extern "C" plainroot_canvas_lua_result_v1 plainroot_canvas_lua_view_render_v1(
     runtime.context = context;
     runtime.staging = staging;
     runtime.command_count = 0;
+    runtime.layer_depth = 0;
     runtime.instruction_count = 0;
     lua_rawgeti(runtime.lua, LUA_REGISTRYINDEX, runtime.render_ref);
     plainroot::canvas_lua::push_context(runtime.lua, *context);
@@ -951,6 +1182,8 @@ extern "C" plainroot_canvas_lua_result_v1 plainroot_canvas_lua_view_render_v1(
     lua_sethook(runtime.lua, instruction_hook, LUA_MASKCOUNT, 1000);
     const int call_result = lua_pcall(runtime.lua, 2, 0, 0);
     lua_sethook(runtime.lua, nullptr, 0, 0);
+    const bool unbalanced_layers = runtime.layer_depth != 0;
+    runtime.layer_depth = 0;
     runtime.context = nullptr;
     runtime.staging = nullptr;
     if (call_result != LUA_OK ||
@@ -969,6 +1202,12 @@ extern "C" plainroot_canvas_lua_result_v1 plainroot_canvas_lua_view_render_v1(
       return limit_exceeded
                  ? PLAINROOT_CANVAS_LUA_RESULT_LIMIT_EXCEEDED
                  : PLAINROOT_CANVAS_LUA_RESULT_SCRIPT_ERROR;
+    }
+    if (unbalanced_layers ||
+        !plainroot_render_command_list_v2_validate(staging)) {
+      set_error(error_buffer, error_buffer_size,
+                "canvas layer scopes must be balanced and within renderer limits");
+      return PLAINROOT_CANVAS_LUA_RESULT_SCRIPT_ERROR;
     }
     if (!copy_commands(staging, commands)) {
       set_error(error_buffer, error_buffer_size, "unable to append Lua draw commands");

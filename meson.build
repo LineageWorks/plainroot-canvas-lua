@@ -34,6 +34,7 @@ install_headers('include/plainroot/canvas_lua/canvas.h',
 install_data(
   'examples/bars.lua',
   'examples/digital-clock.lua',
+  'examples/layers-and-shapes.lua',
   install_dir: get_option('datadir') / 'plainroot-canvas-lua' / 'examples')
 
 canvas_lua_contract_tests = executable(

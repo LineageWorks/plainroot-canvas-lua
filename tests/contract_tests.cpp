@@ -265,6 +265,29 @@ void test_packaged_examples(const TempDirectory &temp) {
   CHECK(clock_face.base.type == PLAINROOT_RENDER_COMMAND_RECTANGLE);
   CHECK(clock_face.base.corner_radius > 0.0F);
 
+  CHECK(load(view.get(), source_file("examples/layers-and-shapes.lua"), error,
+             sizeof(error)) == PLAINROOT_CANVAS_LUA_RESULT_OK);
+  auto drawing_commands = create_commands();
+  const auto drawing_result =
+      render(view.get(), context, drawing_commands.get(), error, sizeof(error));
+  if (drawing_result != PLAINROOT_CANVAS_LUA_RESULT_OK)
+    std::fprintf(stderr, "packaged drawing example failed: %s\n", error);
+  CHECK(drawing_result == PLAINROOT_CANVAS_LUA_RESULT_OK);
+  if (drawing_result != PLAINROOT_CANVAS_LUA_RESULT_OK)
+    return;
+  CHECK(plainroot_render_command_list_v2_validate(drawing_commands.get()) != 0);
+  bool saw_arc = false;
+  bool saw_polygon = false;
+  for (size_t index = 0;
+       index < plainroot_render_command_list_v2_count(drawing_commands.get());
+       ++index) {
+    const auto command = get_command(drawing_commands.get(), index);
+    saw_arc |= command.base.type == PLAINROOT_RENDER_COMMAND_ARC;
+    saw_polygon |= command.base.type == PLAINROOT_RENDER_COMMAND_CONVEX_POLYGON;
+  }
+  CHECK(saw_arc);
+  CHECK(saw_polygon);
+
   (void)temp;
 }
 
@@ -358,6 +381,137 @@ return {
     CHECK(copied_polyline.base.spectrum_count == 18);
     CHECK(copied_polyline.base.spectrum[12] == 40.0);
   }
+}
+
+void test_phase4_existing_render_commands(const TempDirectory &temp) {
+  const auto script = temp.path / "extended-shapes.lua";
+  CHECK(write_script(script, R"lua(
+local red = {1, 0, 0, 1}
+local blue = {0, 0, 1, 1}
+return {api_version=1, render=function(ctx, canvas)
+  canvas.arc(40, 40, 12, 0.75, 0.25, red, 4)
+  canvas.polygon({{20, 20}, {40, 20}, {30, 40}}, blue)
+  canvas.push_layer(3, 4, 0.5, {x=4, y=5, width=20, height=20})
+  canvas.rect(2, 2, 8, 8, red)
+  canvas.push_layer(-2, 1, 0.25)
+  canvas.rect(12, 12, 8, 8, blue)
+  canvas.pop_layer()
+  canvas.pop_layer()
+end}
+)lua"));
+
+  auto view = create_view();
+  CHECK(view != nullptr);
+  char error[256]{};
+  CHECK(load(view.get(), script, error, sizeof(error)) ==
+        PLAINROOT_CANVAS_LUA_RESULT_OK);
+  auto commands = create_commands();
+  const auto context = make_context();
+  const auto result =
+      render(view.get(), context, commands.get(), error, sizeof(error));
+  if (result != PLAINROOT_CANVAS_LUA_RESULT_OK)
+    std::fprintf(stderr, "extended drawing render failed: %s\n", error);
+  CHECK(result == PLAINROOT_CANVAS_LUA_RESULT_OK);
+  if (result != PLAINROOT_CANVAS_LUA_RESULT_OK)
+    return;
+  CHECK(plainroot_render_command_list_v2_validate(commands.get()) != 0);
+  CHECK(plainroot_render_command_list_v2_count(commands.get()) == 8);
+
+  const auto arc = get_command(commands.get(), 0);
+  CHECK(arc.base.type == PLAINROOT_RENDER_COMMAND_ARC);
+  CHECK(arc.base.x == 39.0F);
+  CHECK(arc.base.y == 41.0F);
+  CHECK(arc.base.corner_radius == 4.0F);
+  CHECK(arc.uv[0] == 0.75F);
+  CHECK(arc.uv[1] == 0.25F);
+  CHECK(arc.base.has_clip == 1);
+  CHECK(arc.base.clip_x == context.area.x);
+
+  const auto polygon = get_command(commands.get(), 1);
+  CHECK(polygon.base.type == PLAINROOT_RENDER_COMMAND_CONVEX_POLYGON);
+  CHECK(polygon.base.bar_count == 3);
+  CHECK(polygon.base.spectrum_count == 6);
+  CHECK(polygon.base.spectrum[0] == context.area.x + 20.0);
+  CHECK(polygon.base.spectrum[1] == context.area.y + 20.0);
+  const auto pushed = get_command(commands.get(), 2);
+  CHECK(pushed.base.type == PLAINROOT_RENDER_COMMAND_PUSH_LAYER);
+  CHECK(pushed.base.x == 3.0F);
+  CHECK(pushed.base.y == 4.0F);
+  CHECK(pushed.base.color[3] == 0.5F);
+  CHECK(pushed.base.clip_x == context.area.x + 4.0F);
+  CHECK(pushed.base.clip_y == context.area.y + 5.0F);
+  CHECK(pushed.base.clip_width == 20.0F);
+  const auto nested = get_command(commands.get(), 4);
+  CHECK(nested.base.type == PLAINROOT_RENDER_COMMAND_PUSH_LAYER);
+  CHECK(nested.base.clip_x == context.area.x);
+  CHECK(nested.base.clip_y == context.area.y);
+  CHECK(get_command(commands.get(), 6).base.type ==
+        PLAINROOT_RENDER_COMMAND_POP_LAYER);
+  CHECK(get_command(commands.get(), 7).base.type ==
+        PLAINROOT_RENDER_COMMAND_POP_LAYER);
+
+  // Polygon payload storage belongs to the output command list.
+  view.reset();
+  CHECK(get_command(commands.get(), 1).base.spectrum[4] ==
+        context.area.x + 30.0);
+
+  const auto expect_render_error = [&](std::string_view name,
+                                       std::string_view source) {
+    const auto invalid = temp.path / std::string(name);
+    CHECK(write_script(invalid, source));
+    auto invalid_view = create_view();
+    CHECK(load(invalid_view.get(), invalid, error, sizeof(error)) ==
+          PLAINROOT_CANVAS_LUA_RESULT_OK);
+    auto empty = create_commands();
+    const auto result = render(invalid_view.get(), make_context(), empty.get(),
+                               error, sizeof(error));
+    CHECK(result == PLAINROOT_CANVAS_LUA_RESULT_SCRIPT_ERROR ||
+          result == PLAINROOT_CANVAS_LUA_RESULT_LIMIT_EXCEEDED);
+    CHECK(plainroot_render_command_list_v2_count(empty.get()) == 0);
+  };
+
+  expect_render_error("concave-polygon.lua", R"lua(
+return {api_version=1, render=function(ctx,c)
+  c.polygon({{0,0},{40,0},{15,10},{40,40},{0,40}}, {1,1,1,1})
+end}
+)lua");
+  expect_render_error("unbalanced-layer.lua", R"lua(
+return {api_version=1, render=function(ctx,c) c.push_layer(0,0,1) end}
+)lua");
+  expect_render_error("layer-underflow.lua", R"lua(
+return {api_version=1, render=function(ctx,c) c.pop_layer() end}
+)lua");
+  expect_render_error("layer-overflow.lua", R"lua(
+return {api_version=1, render=function(ctx,c)
+  for i=1,17 do c.push_layer(0,0,1) end
+end}
+)lua");
+  expect_render_error("outside-layer-clip.lua", R"lua(
+return {api_version=1, render=function(ctx,c)
+  c.push_layer(0,0,1,{x=150,y=0,width=20,height=10})
+end}
+)lua");
+
+  plainroot_canvas_lua_options_v1 bounded_options{};
+  CHECK(plainroot_canvas_lua_options_default_v1(&bounded_options) ==
+        PLAINROOT_CANVAS_LUA_RESULT_OK);
+  bounded_options.max_commands_per_call = 2;
+  auto bounded_view = create_view(&bounded_options);
+  const auto command_limit = temp.path / "layer-command-limit.lua";
+  CHECK(write_script(command_limit, R"lua(
+return {api_version=1, render=function(ctx,c)
+  c.push_layer(0,0,1)
+  c.pop_layer()
+  c.arc(20,20,8,0,0.5,{1,1,1,1},2)
+end}
+)lua"));
+  CHECK(load(bounded_view.get(), command_limit, error, sizeof(error)) ==
+        PLAINROOT_CANVAS_LUA_RESULT_OK);
+  auto bounded_commands = create_commands();
+  CHECK(render(bounded_view.get(), make_context(), bounded_commands.get(),
+               error,
+               sizeof(error)) == PLAINROOT_CANVAS_LUA_RESULT_LIMIT_EXCEEDED);
+  CHECK(plainroot_render_command_list_v2_count(bounded_commands.get()) == 0);
 }
 
 void test_reload_transaction_and_limits(const TempDirectory &temp) {
@@ -470,6 +624,7 @@ int main() {
   test_public_api_and_errors(temp);
   test_packaged_examples(temp);
   test_drawing_surface_and_payload_lifetime(temp);
+  test_phase4_existing_render_commands(temp);
   test_reload_transaction_and_limits(temp);
   if (failures != 0) {
     std::fprintf(stderr, "%d canvas contract check(s) failed\n", failures);
