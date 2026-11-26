@@ -477,6 +477,53 @@ return {
   }
 }
 
+void test_smooth_polyline(const TempDirectory &temp) {
+  const auto script = temp.path / "smooth-polyline.lua";
+  CHECK(write_script(script, R"lua(
+return {api_version=1, render=function(ctx, canvas)
+  local points = {0, 100, 40, 100, 80, 0}
+  local subdivisions = ctx.area.width > 100 and 2 or 2048
+  canvas.smooth_polyline(points, 3, {0.25, 0.5, 1, 1}, subdivisions)
+end}
+)lua"));
+  auto view = create_view();
+  CHECK(view != nullptr);
+  if (!view) return;
+  char error[256]{};
+  CHECK(load(view.get(), script, error, sizeof(error)) ==
+        PLAINROOT_CANVAS_LUA_RESULT_OK);
+
+  auto commands = create_commands();
+  CHECK(render(view.get(), make_context(), commands.get(), error,
+               sizeof(error)) == PLAINROOT_CANVAS_LUA_RESULT_OK);
+  CHECK(plainroot_render_command_list_v2_count(commands.get()) == 1);
+  const auto command = get_command(commands.get(), 0);
+  CHECK(command.base.type == PLAINROOT_RENDER_COMMAND_POLYLINE);
+  CHECK(command.base.corner_radius == 3.0F);
+  CHECK(command.base.has_clip == 1);
+  CHECK(command.base.clip_x == 11.0F);
+  CHECK(command.base.clip_y == 13.0F);
+  CHECK(command.base.bar_count == 5);
+  CHECK(command.base.spectrum_count == 30);
+  if (command.base.spectrum_count == 30) {
+    const auto* points = command.base.spectrum;
+    CHECK(points[0] == 0.0 && points[1] == 100.0);
+    CHECK(points[6] == 17.5 && points[7] == 100.0);
+    CHECK(points[12] == 40.0 && points[13] == 100.0);
+    CHECK(points[18] == 62.5 && points[19] == 50.0);
+    CHECK(points[24] == 80.0 && points[25] == 0.0);
+    for (size_t offset = 0; offset < command.base.spectrum_count; offset += 6)
+      CHECK(points[offset + 2] == 0.25 && points[offset + 3] == 0.5 &&
+            points[offset + 4] == 1.0 && points[offset + 5] == 1.0);
+  }
+
+  plainroot_render_command_list_v2_clear(commands.get());
+  CHECK(render(view.get(), make_context(100.0F), commands.get(), error,
+               sizeof(error)) == PLAINROOT_CANVAS_LUA_RESULT_SCRIPT_ERROR);
+  CHECK(std::string_view(error).find("4096") != std::string_view::npos);
+  CHECK(plainroot_render_command_list_v2_count(commands.get()) == 0);
+}
+
 void test_phase4_existing_render_commands(const TempDirectory &temp) {
   const auto script = temp.path / "extended-shapes.lua";
   CHECK(write_script(script, R"lua(
@@ -1049,6 +1096,7 @@ int main() {
   test_public_api_and_errors(temp);
   test_packaged_examples(temp);
   test_drawing_surface_and_payload_lifetime(temp);
+  test_smooth_polyline(temp);
   test_phase4_existing_render_commands(temp);
   test_general_paths(temp);
   test_host_text_and_image_resources(temp);

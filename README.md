@@ -32,6 +32,11 @@ The Lua call shapes are:
 - curve(x0, y0, x1, y1, x2, y2, x3, y3, color, [thickness])
 - polyline(points, stroke_width), where each point is
   {x, y, red, green, blue, alpha}
+- smooth_polyline(coordinates, stroke_width, color, subdivisions), where
+  coordinates is a flat array of alternating x and y values. Catmull–Rom
+  interpolation produces the requested number of subdivisions per segment,
+  up to 4096 output points total. Control points must fit inside the local
+  render area. Interpolated points are clamped to that area.
 - arc(center_x, center_y, radius, start_turn, sweep_turn, color, thickness)
 - polygon(points, fill_color), where each point is {x, y} and the polygon
   must be convex
