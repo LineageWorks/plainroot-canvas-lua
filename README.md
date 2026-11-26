@@ -37,6 +37,11 @@ The Lua call shapes are:
   interpolation produces the requested number of subdivisions per segment,
   up to 4096 output points total. Control points must fit inside the local
   render area. Interpolated points are clamped to that area.
+- smooth_plot(samples, stroke_width, color, subdivisions, count, baseline,
+  amplitude), which selects `count` equally spaced samples across a numeric
+  array, clamps them to [-1, 1], and maps them across the full local width.
+  Height is `baseline - sample * amplitude` before the same interpolation.
+  The baseline and amplitude must keep the mapped points inside the area.
 - arc(center_x, center_y, radius, start_turn, sweep_turn, color, thickness)
 - polygon(points, fill_color), where each point is {x, y} and the polygon
   must be convex

@@ -691,27 +691,12 @@ double catmull_rom(double previous, double start, double end, double next,
                 (-previous + 3 * start - 3 * end + next) * t3);
 }
 
-const char* record_smooth_polyline(lua_State* lua, Runtime& runtime,
-                                  size_t count, size_t subdivisions,
+const char* record_smooth_polyline(Runtime& runtime,
+                                  std::span<const std::array<double, 2>> controls,
+                                  size_t subdivisions,
                                   float thickness, const std::array<float, 4>& color) {
   const auto& area = runtime.context->area;
-  std::vector<std::array<double, 2>> controls;
-  controls.reserve(count);
-  for (size_t index = 0; index < count; ++index) {
-    std::array<double, 2> point{};
-    for (size_t axis = 0; axis < point.size(); ++axis) {
-      lua_rawgeti(lua, 1, static_cast<lua_Integer>(2 * index + axis + 1));
-      int numeric = 0;
-      point[axis] = lua_tonumberx(lua, -1, &numeric);
-      lua_pop(lua, 1);
-      if (!numeric || !std::isfinite(point[axis]))
-        return "canvas.smooth_polyline coordinates must be finite numbers";
-    }
-    if (point[0] < 0 || point[0] > area.width || point[1] < 0 || point[1] > area.height)
-      return "canvas.smooth_polyline control points must fit inside the render area";
-    controls.push_back(point);
-  }
-
+  const size_t count = controls.size();
   std::vector<plainroot::render::PolylinePoint> points;
   points.reserve((count - 1) * subdivisions + 1);
   for (size_t index = 0; index + 1 < count; ++index) {
@@ -735,19 +720,71 @@ const char* record_smooth_polyline(lua_State* lua, Runtime& runtime,
       "unable to record smooth Lua canvas polyline";
 }
 
-int canvas_smooth_polyline(lua_State* lua) {
+double read_stroke_value(lua_State* lua, lua_Integer index) {
+  lua_rawgeti(lua, 1, index);
+  int numeric = 0;
+  const double value = lua_tonumberx(lua, -1, &numeric);
+  lua_pop(lua, 1);
+  return numeric ? value : std::numeric_limits<double>::quiet_NaN();
+}
+
+const char* record_smooth_stroke(lua_State* lua, Runtime& runtime,
+                                size_t length, size_t count, size_t subdivisions,
+                                float thickness, const std::array<float, 4>& color,
+                                bool plot) {
+  const auto& area = runtime.context->area;
+  std::vector<std::array<double, 2>> controls;
+  controls.reserve(count);
+  const double baseline = plot ? lua_tonumber(lua, 6) : 0.0;
+  const double amplitude = plot ? lua_tonumber(lua, 7) : 0.0;
+  for (size_t index = 0; index < count; ++index) {
+    std::array<double, 2> point{};
+    if (plot) {
+      const double progress = static_cast<double>(index) / static_cast<double>(count - 1);
+      const auto sample_index = static_cast<lua_Integer>(progress * static_cast<double>(length - 1)) + 1;
+      const double sample = read_stroke_value(lua, sample_index);
+      if (!std::isfinite(sample))
+        return "canvas.smooth_plot samples must be finite numbers";
+      point = {progress * area.width, baseline - std::clamp(sample, -1.0, 1.0) * amplitude};
+    } else {
+      point = {read_stroke_value(lua, static_cast<lua_Integer>(2 * index + 1)),
+               read_stroke_value(lua, static_cast<lua_Integer>(2 * index + 2))};
+      if (!std::isfinite(point[0]) || !std::isfinite(point[1]) ||
+          point[0] < 0 || point[0] > area.width || point[1] < 0 || point[1] > area.height)
+        return "canvas.smooth_polyline control points must be finite and inside the render area";
+    }
+    controls.push_back(point);
+  }
+  return record_smooth_polyline(runtime, controls, subdivisions, thickness, color);
+}
+
+int canvas_smooth_stroke(lua_State* lua, bool plot) {
   auto* runtime = *static_cast<Runtime**>(lua_getextraspace(lua));
   if (runtime->context == nullptr || runtime->staging == nullptr)
     return luaL_error(lua, "canvas used outside a render call");
-  if (lua_gettop(lua) != 4 || !lua_istable(lua, 1) || !lua_isnumber(lua, 2) ||
-      !lua_isinteger(lua, 4))
-    return luaL_error(lua, "canvas.smooth_polyline expects flat coordinates, thickness, color, and subdivisions");
+  if (lua_gettop(lua) != (plot ? 7 : 4) || !lua_istable(lua, 1) ||
+      !lua_isnumber(lua, 2) || !lua_isinteger(lua, 4) ||
+      (plot && (!lua_isinteger(lua, 5) || !lua_isnumber(lua, 6) || !lua_isnumber(lua, 7))))
+    return luaL_error(lua, "%s", plot
+        ? "canvas.smooth_plot expects samples, thickness, color, subdivisions, count, baseline, and amplitude"
+        : "canvas.smooth_polyline expects flat coordinates, thickness, color, and subdivisions");
   const size_t length = lua_rawlen(lua, 1);
+  if (plot ? (length < 2 || length > kMaximumPolylinePoints)
+           : (length < 4 || length % 2 != 0 || length / 2 > kMaximumPolylinePoints))
+    return luaL_error(lua, "invalid smooth stroke array length");
+  const auto count = plot ? lua_tointeger(lua, 5) : static_cast<lua_Integer>(length / 2);
   const auto subdivisions = lua_tointeger(lua, 4);
-  if (length < 4 || length % 2 != 0 || length / 2 > kMaximumPolylinePoints ||
+  if (count < 2 || count > static_cast<lua_Integer>(kMaximumPolylinePoints) ||
       subdivisions < 1 || subdivisions >= static_cast<lua_Integer>(kMaximumPolylinePoints) ||
-      (length / 2 - 1) * static_cast<size_t>(subdivisions) + 1 > kMaximumPolylinePoints)
-    return luaL_error(lua, "canvas.smooth_polyline requires 2 to 4096 points after subdivision");
+      (count - 1) * subdivisions + 1 > static_cast<lua_Integer>(kMaximumPolylinePoints))
+    return luaL_error(lua, "smooth strokes require 2 to 4096 points after subdivision");
+  if (plot) {
+    const double baseline = lua_tonumber(lua, 6);
+    const double amplitude = lua_tonumber(lua, 7);
+    if (!std::isfinite(baseline) || !std::isfinite(amplitude) || amplitude < 0.0 ||
+        baseline - amplitude < 0.0 || baseline + amplitude > runtime->context->area.height)
+      return luaL_error(lua, "canvas.smooth_plot must fit its baseline and amplitude inside the render area");
+  }
   const float thickness = static_cast<float>(lua_tonumber(lua, 2));
   if (!finite(thickness) || thickness <= 0.0F)
     return luaL_error(lua, "canvas.smooth_polyline thickness must be positive and finite");
@@ -760,13 +797,21 @@ int canvas_smooth_polyline(lua_State* lua) {
   }
   const char* error = nullptr;
   try {
-    error = record_smooth_polyline(lua, *runtime, length / 2,
-                                   static_cast<size_t>(subdivisions), thickness, color);
+    error = record_smooth_stroke(lua, *runtime, length, static_cast<size_t>(count),
+                                 static_cast<size_t>(subdivisions), thickness, color, plot);
   } catch (...) {
     error = "unable to allocate smooth Lua canvas polyline";
   }
   if (error != nullptr) return luaL_error(lua, "%s", error);
   return 0;
+}
+
+int canvas_smooth_polyline(lua_State* lua) {
+  return canvas_smooth_stroke(lua, false);
+}
+
+int canvas_smooth_plot(lua_State* lua) {
+  return canvas_smooth_stroke(lua, true);
 }
 
 bool emit_extended_command(Runtime* runtime,
@@ -1364,7 +1409,7 @@ int canvas_rect(lua_State* lua) {
 }
 
 void push_canvas(lua_State* lua) {
-  lua_createtable(lua, 0, 18);
+  lua_createtable(lua, 0, 19);
   lua_pushcfunction(lua, canvas_rect);
   lua_setfield(lua, -2, "rect");
   lua_pushcfunction(lua, canvas_circle);
@@ -1379,6 +1424,8 @@ void push_canvas(lua_State* lua) {
   lua_setfield(lua, -2, "polyline");
   lua_pushcfunction(lua, canvas_smooth_polyline);
   lua_setfield(lua, -2, "smooth_polyline");
+  lua_pushcfunction(lua, canvas_smooth_plot);
+  lua_setfield(lua, -2, "smooth_plot");
   lua_pushcfunction(lua, canvas_arc);
   lua_setfield(lua, -2, "arc");
   lua_pushcfunction(lua, canvas_polygon);

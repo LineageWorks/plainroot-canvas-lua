@@ -524,6 +524,38 @@ end}
   CHECK(plainroot_render_command_list_v2_count(commands.get()) == 0);
 }
 
+void test_smooth_plot(const TempDirectory &temp) {
+  const auto script = temp.path / "smooth-plot.lua";
+  CHECK(write_script(script, R"lua(
+return {api_version=1, render=function(ctx, canvas)
+  canvas.smooth_plot({2, 0.2, 0, -0.2, -2}, 3, {1, 0, 1, 1}, 2, 3, 50, 40)
+end}
+)lua"));
+  auto view = create_view();
+  CHECK(view != nullptr);
+  if (!view) return;
+  char error[256]{};
+  CHECK(load(view.get(), script, error, sizeof(error)) == PLAINROOT_CANVAS_LUA_RESULT_OK);
+  auto commands = create_commands();
+  CHECK(render(view.get(), make_context(), commands.get(), error,
+               sizeof(error)) == PLAINROOT_CANVAS_LUA_RESULT_OK);
+  CHECK(plainroot_render_command_list_v2_count(commands.get()) == 1);
+  const auto command = get_command(commands.get(), 0);
+  CHECK(command.base.type == PLAINROOT_RENDER_COMMAND_POLYLINE);
+  CHECK(command.base.spectrum_count == 30);
+  if (command.base.spectrum_count == 30) {
+    const auto* points = command.base.spectrum;
+    CHECK(points[0] == 0.0 && points[1] == 10.0);
+    CHECK(points[12] == 80.0 && points[13] == 50.0);
+    CHECK(points[24] == 160.0 && points[25] == 90.0);
+  }
+
+  plainroot_render_command_list_v2_clear(commands.get());
+  CHECK(render(view.get(), make_context(160.0F, 80.0F), commands.get(), error,
+               sizeof(error)) == PLAINROOT_CANVAS_LUA_RESULT_SCRIPT_ERROR);
+  CHECK(plainroot_render_command_list_v2_count(commands.get()) == 0);
+}
+
 void test_phase4_existing_render_commands(const TempDirectory &temp) {
   const auto script = temp.path / "extended-shapes.lua";
   CHECK(write_script(script, R"lua(
@@ -1097,6 +1129,7 @@ int main() {
   test_packaged_examples(temp);
   test_drawing_surface_and_payload_lifetime(temp);
   test_smooth_polyline(temp);
+  test_smooth_plot(temp);
   test_phase4_existing_render_commands(temp);
   test_general_paths(temp);
   test_host_text_and_image_resources(temp);
