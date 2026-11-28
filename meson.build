@@ -47,6 +47,7 @@ canvas_lua_contract_tests = executable(
   link_with: canvas_lua_library,
   include_directories: include_directories('include'),
   cpp_args: ['-DPLAINROOT_CANVAS_LUA_SOURCE_DIR="' + meson.current_source_dir() + '"'],
+  build_by_default: get_option('build_tests'),
 )
 test('canvas-lua-contract', canvas_lua_contract_tests, timeout: 60)
 
