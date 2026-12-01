@@ -12,7 +12,7 @@ project(
   ],
 )
 
-lua_dep = dependency('lua', version: ['>= 5.4', '< 5.5'])
+lua_dep = dependency('lua54', 'lua', version: ['>= 5.4', '< 5.5'], method: 'pkg-config')
 render_dep = dependency('plainroot-render', version: '>= 0.8.0')
 core_dep = dependency('plainroot-core', version: '>= 0.3.0')
 
@@ -59,5 +59,5 @@ pkg.generate(
   version: meson.project_version(),
   subdirs: '.',
   requires: ['plainroot-render >= 0.8.0', 'plainroot-core >= 0.3.0'],
-  requires_private: ['lua >= 5.4', 'lua < 5.5'],
+  requires_private: [lua_dep],
 )
