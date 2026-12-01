@@ -1453,6 +1453,58 @@ void push_canvas(lua_State* lua) {
 }
 
 
+struct ScriptSource {
+  const char* bytes;
+  size_t length;
+  const char* path;
+};
+
+int load_script(lua_State* lua) {
+  auto& runtime = **static_cast<Runtime**>(lua_getextraspace(lua));
+  const auto* source = static_cast<const ScriptSource*>(lua_touserdata(lua, 1));
+  open_safe_environment(lua);
+  if (luaL_loadbufferx(lua, source->bytes, source->length, source->path, "t") != LUA_OK)
+    return lua_error(lua);
+  lua_call(lua, 0, 1);
+  if (!lua_istable(lua, -1)) return luaL_error(lua, "Lua canvas view must return a table");
+  lua_getfield(lua, -1, "api_version");
+  const bool correct_api = lua_isinteger(lua, -1) &&
+      lua_tointeger(lua, -1) == 1;
+  lua_pop(lua, 1);
+  lua_getfield(lua, -1, "render");
+  const bool has_render = lua_isfunction(lua, -1);
+  lua_pop(lua, 1);
+  lua_getfield(lua, -1, "bar_count");
+  if (lua_isnil(lua, -1)) {
+    runtime.requested_bar_count = 0;
+  } else if (lua_isinteger(lua, -1) &&
+             lua_tointeger(lua, -1) >= 0 &&
+             lua_tointeger(lua, -1) <=
+                 PLAINROOT_CANVAS_LUA_MAX_REQUESTED_BARS) {
+    runtime.requested_bar_count =
+        static_cast<uint32_t>(lua_tointeger(lua, -1));
+  } else {
+    return luaL_error(lua, "Lua view bar_count must be an integer from 0 to 1024");
+  }
+  lua_pop(lua, 1);
+  if (!correct_api || !has_render) {
+    return luaL_error(lua, "Lua canvas view must define api_version 1 and render(ctx, canvas)");
+  }
+  lua_getfield(lua, -1, "render");
+  runtime.render_ref = luaL_ref(lua, LUA_REGISTRYINDEX);
+  lua_pop(lua, 1);
+  return 0;
+}
+
+int render_script(lua_State* lua) {
+  auto& runtime = **static_cast<Runtime**>(lua_getextraspace(lua));
+  lua_rawgeti(lua, LUA_REGISTRYINDEX, runtime.render_ref);
+  plainroot::canvas_lua::push_context(lua, *runtime.context);
+  push_canvas(lua);
+  lua_call(lua, 2, 0);
+  return 0;
+}
+
 bool initialize_runtime(OwnedRuntime* owned,
                         const plainroot_canvas_lua_options_v1& options,
                         const char* path, std::string* error) {
@@ -1471,7 +1523,6 @@ bool initialize_runtime(OwnedRuntime* owned,
     return false;
   }
   *static_cast<Runtime**>(lua_getextraspace(runtime.lua)) = &runtime;
-  open_safe_environment(runtime.lua);
 
   const size_t maximum_source = std::min(
       {runtime.memory_limit, kMaximumMemory, kMaximumSource});
@@ -1486,20 +1537,17 @@ bool initialize_runtime(OwnedRuntime* owned,
     if (error != nullptr) *error = "unable to open Lua canvas view";
     return false;
   }
-  const std::string source(source_buffer.text());
-  if (luaL_loadbufferx(runtime.lua, source.data(), source.size(), path, "t") !=
-      LUA_OK) {
-    const char* message = lua_tostring(runtime.lua, -1);
-    if (error != nullptr)
-      *error = message == nullptr ? "unable to parse Lua canvas view" : message;
-    return false;
-  }
+  const auto bytes = source_buffer.text();
+  ScriptSource source{bytes.data(), bytes.size(), path};
   runtime.instruction_count = 0;
+  lua_pushcfunction(runtime.lua, load_script);
+  lua_pushlightuserdata(runtime.lua, &source);
   lua_sethook(runtime.lua, instruction_hook, LUA_MASKCOUNT, 1000);
-  const int call_result = lua_pcall(runtime.lua, 0, 1, 0);
+  const int call_result = lua_pcall(runtime.lua, 1, 0, 0);
   lua_sethook(runtime.lua, nullptr, 0, 0);
   if (call_result != LUA_OK || runtime.instruction_count > runtime.instruction_limit) {
-    const char* message = lua_tostring(runtime.lua, -1);
+    const char* message = call_result != LUA_OK && lua_type(runtime.lua, -1) == LUA_TSTRING
+                              ? lua_tostring(runtime.lua, -1) : nullptr;
     if (error != nullptr)
       *error = runtime.error == nullptr
                    ? (message == nullptr ? "Lua canvas view initialization failed"
@@ -1507,42 +1555,6 @@ bool initialize_runtime(OwnedRuntime* owned,
                    : runtime.error;
     return false;
   }
-  if (!lua_istable(runtime.lua, -1)) {
-    if (error != nullptr) *error = "Lua canvas view must return a table";
-    return false;
-  }
-  lua_getfield(runtime.lua, -1, "api_version");
-  const bool correct_api = lua_isinteger(runtime.lua, -1) &&
-      lua_tointeger(runtime.lua, -1) == 1;
-  lua_pop(runtime.lua, 1);
-  lua_getfield(runtime.lua, -1, "render");
-  const bool has_render = lua_isfunction(runtime.lua, -1);
-  lua_pop(runtime.lua, 1);
-  lua_getfield(runtime.lua, -1, "bar_count");
-  if (lua_isnil(runtime.lua, -1)) {
-    runtime.requested_bar_count = 0;
-  } else if (lua_isinteger(runtime.lua, -1) &&
-             lua_tointeger(runtime.lua, -1) >= 0 &&
-             lua_tointeger(runtime.lua, -1) <=
-                 PLAINROOT_CANVAS_LUA_MAX_REQUESTED_BARS) {
-    runtime.requested_bar_count =
-        static_cast<uint32_t>(lua_tointeger(runtime.lua, -1));
-  } else {
-    lua_pop(runtime.lua, 2);
-    if (error != nullptr)
-      *error = "Lua view bar_count must be an integer from 0 to 1024";
-    return false;
-  }
-  lua_pop(runtime.lua, 1);
-  if (!correct_api || !has_render) {
-    lua_pop(runtime.lua, 1);
-    if (error != nullptr)
-      *error = "Lua canvas view must define api_version 1 and render(ctx, canvas)";
-    return false;
-  }
-  lua_getfield(runtime.lua, -1, "render");
-  runtime.render_ref = luaL_ref(runtime.lua, LUA_REGISTRYINDEX);
-  lua_pop(runtime.lua, 1);
   return true;
 }
 
@@ -1660,11 +1672,9 @@ extern "C" plainroot_canvas_lua_result_v1 plainroot_canvas_lua_view_render_v1(
     runtime.scope_depth = 0;
     runtime.current_transform = {};
     runtime.instruction_count = 0;
-    lua_rawgeti(runtime.lua, LUA_REGISTRYINDEX, runtime.render_ref);
-    plainroot::canvas_lua::push_context(runtime.lua, *context);
-    push_canvas(runtime.lua);
+    lua_pushcfunction(runtime.lua, render_script);
     lua_sethook(runtime.lua, instruction_hook, LUA_MASKCOUNT, 1000);
-    const int call_result = lua_pcall(runtime.lua, 2, 0, 0);
+    const int call_result = lua_pcall(runtime.lua, 0, 0, 0);
     lua_sethook(runtime.lua, nullptr, 0, 0);
     const bool unbalanced_scopes = runtime.scope_depth != 0;
     runtime.scope_depth = 0;
@@ -1673,12 +1683,13 @@ extern "C" plainroot_canvas_lua_result_v1 plainroot_canvas_lua_view_render_v1(
     runtime.staging = nullptr;
     if (call_result != LUA_OK ||
         runtime.instruction_count > runtime.instruction_limit) {
-      const char* message = lua_tostring(runtime.lua, -1);
+      const char* message = call_result != LUA_OK && lua_type(runtime.lua, -1) == LUA_TSTRING
+                              ? lua_tostring(runtime.lua, -1) : nullptr;
       set_error(error_buffer, error_buffer_size,
                 runtime.error == nullptr
                     ? (message == nullptr ? "Lua canvas render failed" : message)
                     : runtime.error);
-      lua_pop(runtime.lua, 1);
+      if (call_result != LUA_OK) lua_pop(runtime.lua, 1);
       const bool limit_exceeded = call_result == LUA_ERRMEM ||
           (runtime.error != nullptr
                                       ? std::string(runtime.error).find("limit") !=

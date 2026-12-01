@@ -3,7 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
-#include <string>
+#include <string_view>
 
 namespace plainroot::canvas_lua {
 namespace {
@@ -99,11 +99,13 @@ void push_value(lua_State* lua, const plainroot_canvas_lua_value_v1& value) {
                                ? static_cast<int>(value.child_count) : 0);
       for (uint32_t index = 0; index < value.child_count; ++index) {
         const auto& child = value.children[index];
-        push_value(lua, child);
         if (value.type == PLAINROOT_CANVAS_LUA_VALUE_ARRAY) {
+          push_value(lua, child);
           lua_rawseti(lua, -2, static_cast<lua_Integer>(index + 1));
         } else {
-          lua_setfield(lua, -2, std::string(child.name, child.name_length).c_str());
+          lua_pushlstring(lua, child.name, child.name_length);
+          push_value(lua, child);
+          lua_rawset(lua, -3);
         }
       }
       return;
@@ -162,18 +164,18 @@ void push_context(lua_State* lua, const plainroot_canvas_lua_context_v1& context
   lua_createtable(lua, 0, static_cast<int>(context.data_count));
   for (uint32_t index = 0; index < context.data_count; ++index) {
     const auto& value = context.data[index];
+    lua_pushlstring(lua, value.name, value.name_length);
     push_value(lua, value);
-    lua_setfield(lua, -2, std::string(value.name, value.name_length).c_str());
+    lua_rawset(lua, -3);
   }
   lua_setfield(lua, -2, "data");
   const auto push_resources = [lua](const auto* resources, uint32_t count,
                                     const char* field) {
     lua_createtable(lua, 0, static_cast<int>(count));
     for (uint32_t index = 0; index < count; ++index) {
+      lua_pushlstring(lua, resources[index].name, resources[index].name_length);
       lua_pushboolean(lua, 1);
-      lua_setfield(lua, -2,
-                   std::string(resources[index].name,
-                               resources[index].name_length).c_str());
+      lua_rawset(lua, -3);
     }
     lua_setfield(lua, -2, field);
   };

@@ -1103,6 +1103,24 @@ return {api_version=1, render=function(ctx,c) end, allocation=allocation}
         PLAINROOT_CANVAS_LUA_RESULT_LIMIT_EXCEEDED);
   CHECK(std::string_view(error).find("memory") != std::string_view::npos);
 
+  CHECK(load(memory_view.get(), replacement_script, error, sizeof(error)) ==
+        PLAINROOT_CANVAS_LUA_RESULT_OK);
+  auto large_context = make_context();
+  std::string large_value(128 * 1024, 'x');
+  plainroot_canvas_lua_value_v1 value{};
+  value.struct_size = sizeof(value);
+  value.type = PLAINROOT_CANVAS_LUA_VALUE_STRING;
+  value.name = "label";
+  value.name_length = 5;
+  value.string_value = large_value.data();
+  value.string_length = large_value.size();
+  large_context.data = &value;
+  large_context.data_count = 1;
+  CHECK(render(memory_view.get(), large_context, empty_commands.get(), error, sizeof(error)) ==
+        PLAINROOT_CANVAS_LUA_RESULT_LIMIT_EXCEEDED);
+  CHECK(plainroot_render_command_list_v2_count(empty_commands.get()) == 0);
+  CHECK(render(memory_view.get(), make_context(), empty_commands.get(), error, sizeof(error)) ==
+        PLAINROOT_CANVAS_LUA_RESULT_OK);
   const auto oversized_source = temp.path / "oversized.lua";
   CHECK(write_script(oversized_source, std::string(1024U * 1024U + 1U, ' ')));
   CHECK(load(view.get(), oversized_source, error, sizeof(error)) ==
