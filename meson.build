@@ -12,7 +12,11 @@ project(
   ],
 )
 
-lua_dep = dependency('lua54', 'lua', version: ['>= 5.4', '< 5.5'], method: 'pkg-config')
+lua_dep = dependency(
+  'lua5.5', 'lua55', 'lua-5.5', 'lua', 'lua5.4', 'lua54', 'lua-5.4',
+  version: ['>= 5.4', '< 5.6'],
+  method: 'pkg-config',
+)
 render_dep = dependency('plainroot-render', version: '>= 0.8.0')
 core_dep = dependency('plainroot-core', version: '>= 0.3.0')
 

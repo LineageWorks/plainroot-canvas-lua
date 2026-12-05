@@ -1517,7 +1517,11 @@ bool initialize_runtime(OwnedRuntime* owned,
                                   : options.max_instructions_per_call;
   runtime.command_limit = options.max_commands_per_call == 0
                               ? kDefaultCommands : options.max_commands_per_call;
+#if LUA_VERSION_NUM >= 505
+  runtime.lua = lua_newstate(limited_alloc, &runtime, luaL_makeseed(nullptr));
+#else
   runtime.lua = lua_newstate(limited_alloc, &runtime);
+#endif
   if (runtime.lua == nullptr) {
     if (error != nullptr) *error = "unable to allocate a Lua state";
     return false;

@@ -1,6 +1,6 @@
 # plainroot-canvas-lua
 
-plainroot-canvas-lua hosts bounded Lua 5.4 drawing views and records their
+plainroot-canvas-lua hosts bounded Lua 5.4 or 5.5 drawing views and records their
 output in plainroot-render command lists. The host supplies logical bounds,
 output scale, semantic theme colors, monotonic time, and a read-only data tree.
 The library does not own audio capture, UI widgets, frame scheduling, file
