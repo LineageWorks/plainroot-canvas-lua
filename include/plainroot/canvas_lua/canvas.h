@@ -1,3 +1,12 @@
+/**
+ * @file
+ * @brief Canvas Lua program loading, drawing command generation, and host inputs.
+ *
+ * Load a view and supply its frame context from the host. The resulting
+ * Render commands describe the drawing. The host controls scheduling and
+ * presentation.
+ */
+
 #ifndef PLAINROOT_CANVAS_LUA_CANVAS_H
 #define PLAINROOT_CANVAS_LUA_CANVAS_H
 
@@ -47,7 +56,7 @@ typedef enum plainroot_canvas_lua_value_type_v1 {
   PLAINROOT_CANVAS_LUA_VALUE_OBJECT = 5,
 } plainroot_canvas_lua_value_type_v1;
 
-/* A borrowed, recursively nested value tree copied into Lua tables for one
+/** A borrowed, recursively nested value tree copied into Lua tables for one
  * render call. OBJECT children require names; ARRAY children ignore names. */
 typedef struct plainroot_canvas_lua_value_v1 {
   uint32_t struct_size;
@@ -84,7 +93,7 @@ typedef struct plainroot_canvas_lua_theme_v1 {
   float colors[PLAINROOT_CANVAS_LUA_THEME_COLOR_COUNT][4];
 } plainroot_canvas_lua_theme_v1;
 
-/* Host-owned immutable text layouts and renderer-owned images exposed to a
+/** Host-owned immutable text layouts and renderer-owned images exposed to a
  * script by a stable, ASCII resource name. Layout pointers are retained by
  * emitted command lists; image IDs are borrowed and their owner must keep
  * them alive until no submitted frame references them. */
@@ -116,7 +125,7 @@ typedef struct plainroot_canvas_lua_context_v1 {
   uint64_t frame_index;
   const plainroot_canvas_lua_value_v1 *data;
   uint32_t data_count;
-  /* Optional additive tail. Callers using the original v1 prefix may leave
+  /** Optional additive tail. Callers using the original v1 prefix may leave
    * struct_size at offsetof(plainroot_canvas_lua_context_v1, text_layouts). */
   const plainroot_canvas_lua_text_layout_resource_v1 *text_layouts;
   uint32_t text_layout_count;
@@ -139,18 +148,18 @@ plainroot_canvas_lua_view_create_v1(
     const plainroot_canvas_lua_options_v1 *options);
 PLAINROOT_CANVAS_LUA_API void plainroot_canvas_lua_view_destroy(
     plainroot_canvas_lua_view *view);
-/* Returns the view's requested spectrum bar count. A value of zero means the
+/** Returns the view's requested spectrum bar count. A value of zero means the
  * view does not consume spectrum data. Views may request up to 1024 bars. */
 PLAINROOT_CANVAS_LUA_API plainroot_canvas_lua_result_v1
 plainroot_canvas_lua_view_get_bar_count_v1(
     const plainroot_canvas_lua_view *view, uint32_t *bar_count);
-/* Loads into a candidate Lua state and replaces the active script only after
+/** Loads into a candidate Lua state and replaces the active script only after
  * parsing, initialization, and API validation succeed. */
 PLAINROOT_CANVAS_LUA_API plainroot_canvas_lua_result_v1
 plainroot_canvas_lua_view_load_v1(plainroot_canvas_lua_view *view,
                                 const char *script_path,
                                 char *error_buffer, size_t error_buffer_size);
-/* The script returns { api_version = 1, render = function(ctx, canvas) ... }.
+/** The script returns { api_version = 1, render = function(ctx, canvas) ... }.
  * Optional bar_count metadata requests 0..1024 spectrum bars from the host.
  * The canvas table provides rectangles, circles, ellipses, arcs, convex
  * polygons, lines, cubic Bezier curves, colored polylines, general paths,
